@@ -71,6 +71,7 @@ func (e *Engine) diagDone(ctx context.Context, step diag.Step, m state.Mapping, 
 	if e.readOnly || errors.Is(err, context.Canceled) || errors.Is(err, state.ErrLocked) || errors.As(err, &inUse) {
 		return
 	}
+	diagSummary(ctx, step, start, err)
 	o := diag.Obs{Step: step, Browser: diag.ParseBrowser(m.Family), Duration: time.Since(start)}
 	unreadable, unsent := 0, 0
 	for _, r := range res {

@@ -1,3 +1,4 @@
+import type { ComputerHealth } from "../types";
 import type { PageResult } from "../listcore.ts";
 import type { Enrollment, UpdateChannel } from "../types";
 import { A, enc, type Call } from "./http";
@@ -29,6 +30,8 @@ export interface AdminDevice {
   created_at: number;
   revoked_at: number | null;
   blocked: boolean;
+  /** what it said about its own state (DeviceInfo.health) */
+  health?: ComputerHealth | null;
   /** whether the computer has sent something it can be recognised by */
   hardware: "known" | "virtual" | "none";
   /** connected or not, it looks like a blocked computer */

@@ -419,7 +419,11 @@ func (c *Client) jsonCall(ctx context.Context, method, p string, in any, out any
 		}
 		ctype = "application/json"
 	}
+	sent := time.Now()
 	status, data, err := c.authed(ctx, method, p, body, ctype, 16<<20)
+	if m := MeterOf(ctx); m != nil {
+		m.Server.Add(int64(time.Since(sent)))
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -717,6 +721,7 @@ func (c *Client) Head(ctx context.Context, pid, layer string) (string, error) {
 }
 
 func (c *Client) PutBlob(ctx context.Context, id string, data []byte) error {
+	blob(ctx, len(data))
 	status, body, err := c.authed(ctx, "PUT", "/api/blobs/"+id, data, "application/octet-stream", 1<<16)
 	if err != nil {
 		return err
@@ -735,6 +740,7 @@ func (c *Client) GetBlob(ctx context.Context, id string) ([]byte, error) {
 	if status != 200 {
 		return nil, parseErr(status, body)
 	}
+	blob(ctx, len(body))
 	return body, nil
 }
 

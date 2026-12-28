@@ -32,10 +32,33 @@
     <CustomAction Id="KeepServer" Property="SERVER" Value="[SAVEDSERVER]"/>
     <InstallUISequence>
       <Custom Action="KeepServer" After="AppSearch">NOT SERVER AND SAVEDSERVER</Custom>
+      <Show Dialog="FxFatalError" OnExit="error"/>
+      <Show Dialog="FxUserExit" OnExit="cancel"/>
+      <Show Dialog="FxExitDialog" OnExit="success"/>
+      <Show Dialog="FxWelcomeDlg" After="CostFinalize">NOT Installed AND NOT SERVER AND NOT POLICYSERVER AND NOT USERPOLICYSERVER</Show>
+      <Show Dialog="FxWelcomeSetDlg" After="FxWelcomeDlg">NOT Installed AND (SERVER OR POLICYSERVER OR USERPOLICYSERVER) AND NOT WELCOMED</Show>
+      <Show Dialog="FxMaintenanceDlg" After="FxWelcomeSetDlg">Installed AND REMOVE&lt;&gt;"ALL"</Show>
+      <Show Dialog="FxProgressDlg" After="FxMaintenanceDlg"/>
     </InstallUISequence>
     <InstallExecuteSequence>
       <Custom Action="KeepServer" After="AppSearch">NOT SERVER AND SAVEDSERVER</Custom>
     </InstallExecuteSequence>
+
+    <!-- The window of a double click (/qn and /qb show none of it). Our own few dialogs: the stock ones of wixl need
+         pictures in Binary streams, and this package carries none. -->
+    <Property Id="POLICYSERVER">
+      <RegistrySearch Id="SearchPolicy" Root="HKLM" Key="Software\Policies\foxsync" Name="ServerUrl" Type="raw" Win64="yes"/>
+    </Property>
+    <Property Id="USERPOLICYSERVER">
+      <RegistrySearch Id="SearchUserPolicy" Root="HKCU" Key="Software\Policies\foxsync" Name="ServerUrl" Type="raw" Win64="yes"/>
+    </Property>
+    <Property Id="OPENFOXSYNC" Value="1"/>
+    <Property Id="DefaultUIFont" Value="Normal"/>
+    <Property Id="ErrorDialog" Value="FxErrorDlg"/>
+    <!-- started by the window after it is done, as the person who runs it, never by the elevated installer -->
+    <CustomAction Id="OpenFoxsync" FileKey="foxsyncw.exe" ExeCommand="" Return="asyncNoWait"/>
+    <CustomAction Id="RepairOwn" FileKey="foxsyncw.exe" ExeCommand="repair" Return="asyncNoWait"/>
+    <UIRef Id="foxsyncUI"/>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
@@ -81,4 +104,86 @@
       <ComponentRef Id="Server"/>
     </Feature>
   </Product>
+  <Fragment>
+    <UI Id="foxsyncUI">
+      <TextStyle Id="Normal" FaceName="Segoe UI" Size="9"/>
+      <TextStyle Id="Big" FaceName="Segoe UI" Size="12" Bold="yes"/>
+      <Dialog Id="FxWelcomeDlg" Width="300" Height="168" Title="foxsync">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="270" Height="18" Text="{\Big}Install foxsync" Transparent="yes" NoPrefix="yes"/>
+        <Control Id="What" Type="Text" X="15" Y="36" Width="270" Height="36" Text="foxsync [ProductVersion] keeps your browser profiles in step between your computers. It is installed for all users of this computer; each person then gets their own foxsync." Transparent="yes" NoPrefix="yes"/>
+        <Control Id="Label" Type="Text" X="15" Y="80" Width="270" Height="10" Text="Address of your foxsync server (may be left empty)" Transparent="yes" NoPrefix="yes"/>
+        <Control Id="Address" Type="Edit" X="15" Y="93" Width="270" Height="16" Property="SERVER"/>
+        <Control Id="Hint" Type="Text" X="15" Y="113" Width="270" Height="20" Text="For example sync.example.org. Left empty, each person is asked." Transparent="yes" NoPrefix="yes"/>
+        <Control Id="Install" Type="PushButton" X="165" Y="143" Width="56" Height="17" Text="Install" Default="yes"><Publish Property="WELCOMED" Value="1">1</Publish><Publish Event="EndDialog" Value="Return">1</Publish></Control>
+        <Control Id="Cancel" Type="PushButton" X="229" Y="143" Width="56" Height="17" Text="Cancel" Cancel="yes"><Publish Event="SpawnDialog" Value="FxStopDlg">1</Publish></Control>
+      </Dialog>
+      <Dialog Id="FxWelcomeSetDlg" Width="300" Height="168" Title="foxsync">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="270" Height="18" Text="{\Big}Install foxsync" Transparent="yes" NoPrefix="yes"/>
+        <Control Id="What" Type="Text" X="15" Y="36" Width="270" Height="36" Text="foxsync [ProductVersion] keeps your browser profiles in step between your computers. It is installed for all users of this computer; each person then gets their own foxsync." Transparent="yes" NoPrefix="yes"/>
+        <Control Id="Label" Type="Text" X="15" Y="80" Width="270" Height="10" Text="Your administrator set the server of this computer:" Transparent="yes" NoPrefix="yes"/>
+        <Control Id="Given" Type="Text" X="15" Y="93" Width="270" Height="30" Text="[SERVER]" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="NOT POLICYSERVER AND NOT USERPOLICYSERVER"/>
+        <Control Id="Policy" Type="Text" X="15" Y="93" Width="270" Height="30" Text="[POLICYSERVER]" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="POLICYSERVER"/>
+        <Control Id="UserPolicy" Type="Text" X="15" Y="93" Width="270" Height="30" Text="[USERPOLICYSERVER]" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="USERPOLICYSERVER AND NOT POLICYSERVER"/>
+        <Control Id="Install" Type="PushButton" X="165" Y="143" Width="56" Height="17" Text="Install" Default="yes"><Publish Event="EndDialog" Value="Return">1</Publish></Control>
+        <Control Id="Cancel" Type="PushButton" X="229" Y="143" Width="56" Height="17" Text="Cancel" Cancel="yes"><Publish Event="SpawnDialog" Value="FxStopDlg">1</Publish></Control>
+      </Dialog>
+      <Dialog Id="FxMaintenanceDlg" Width="300" Height="168" Title="foxsync">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="270" Height="18" Text="{\Big}foxsync is installed" Transparent="yes" NoPrefix="yes"/>
+        <Control Id="What" Type="Text" X="15" Y="36" Width="270" Height="24" Text="foxsync [ProductVersion] is installed for all users of this computer." Transparent="yes" NoPrefix="yes"/>
+        <Control Id="Repair" Type="Text" X="15" Y="68" Width="270" Height="30" Text="Repair puts the program of this computer back, then checks and repairs your own foxsync." Transparent="yes" NoPrefix="yes"/>
+        <Control Id="Remove" Type="Text" X="15" Y="102" Width="270" Height="30" Text="Remove takes foxsync off this computer. Each person's own foxsync stays." Transparent="yes" NoPrefix="yes"/>
+        <Control Id="RepairButton" Type="PushButton" X="101" Y="143" Width="56" Height="17" Text="Repair" Default="yes"><Publish Event="ReinstallMode" Value="amus">1</Publish><Publish Event="Reinstall" Value="ALL">1</Publish><Publish Event="EndDialog" Value="Return">1</Publish></Control>
+        <Control Id="RemoveButton" Type="PushButton" X="165" Y="143" Width="56" Height="17" Text="Remove"><Publish Event="Remove" Value="ALL">1</Publish><Publish Event="EndDialog" Value="Return">1</Publish></Control>
+        <Control Id="Cancel" Type="PushButton" X="229" Y="143" Width="56" Height="17" Text="Cancel" Cancel="yes"><Publish Event="SpawnDialog" Value="FxStopDlg">1</Publish></Control>
+      </Dialog>
+      <Dialog Id="FxProgressDlg" Width="300" Height="168" Title="foxsync" Modeless="yes">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="270" Height="18" Text="{\Big}Please wait" Transparent="yes" NoPrefix="yes"/>
+        <Control Id="What" Type="Text" X="15" Y="50" Width="270" Height="20" Text="Windows is working on foxsync." Transparent="yes" NoPrefix="yes"/>
+        <Control Id="Bar" Type="ProgressBar" X="15" Y="76" Width="270" Height="10" ProgressBlocks="no"><Subscribe Event="SetProgress" Attribute="Progress"/></Control>
+        <Control Id="Cancel" Type="PushButton" X="229" Y="143" Width="56" Height="17" Text="Cancel" Cancel="yes"><Publish Event="SpawnDialog" Value="FxStopDlg">1</Publish></Control>
+      </Dialog>
+      <Dialog Id="FxExitDialog" Width="300" Height="168" Title="foxsync">
+        <Control Id="Installed" Type="Text" X="15" Y="12" Width="270" Height="18" Text="{\Big}foxsync is installed" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="NOT Installed"/>
+        <Control Id="Repaired" Type="Text" X="15" Y="12" Width="270" Height="18" Text="{\Big}foxsync was repaired" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="Installed AND REMOVE&lt;&gt;&quot;ALL&quot;"/>
+        <Control Id="Removed" Type="Text" X="15" Y="12" Width="270" Height="18" Text="{\Big}foxsync was removed" Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="REMOVE=&quot;ALL&quot;"/>
+        <Control Id="RepairedText" Type="Text" X="15" Y="44" Width="270" Height="30" Text="Press Finish to check your own foxsync." Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="Installed AND REMOVE&lt;&gt;&quot;ALL&quot;"/>
+        <Control Id="RemovedText" Type="Text" X="15" Y="44" Width="270" Height="30" Text="Each person's own foxsync stays." Transparent="yes" NoPrefix="yes" Hidden="yes" ShowCondition="REMOVE=&quot;ALL&quot;"/>
+        <Control Id="Open" Type="CheckBox" X="15" Y="80" Width="270" Height="17" Text="Open foxsync" Property="OPENFOXSYNC" CheckBoxValue="1" Hidden="yes" ShowCondition="NOT Installed"/>
+        <Control Id="Finish" Type="PushButton" X="229" Y="143" Width="56" Height="17" Text="Finish" Default="yes" Cancel="yes"><Publish Event="DoAction" Value="OpenFoxsync">OPENFOXSYNC=1 AND NOT Installed</Publish><Publish Event="DoAction" Value="RepairOwn">Installed AND REMOVE&lt;&gt;"ALL"</Publish><Publish Event="EndDialog" Value="Return">1</Publish></Control>
+      </Dialog>
+      <Dialog Id="FxFatalError" Width="300" Height="168" Title="foxsync">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="270" Height="18" Text="{\Big}foxsync was not installed" Transparent="yes" NoPrefix="yes"/>
+        <Control Id="What" Type="Text" X="15" Y="44" Width="270" Height="60" Text="Windows could not finish. What was on this computer before is still there." Transparent="yes" NoPrefix="yes"/>
+        <Control Id="Finish" Type="PushButton" X="229" Y="143" Width="56" Height="17" Text="Close" Default="yes" Cancel="yes"><Publish Event="EndDialog" Value="Exit">1</Publish></Control>
+      </Dialog>
+      <Dialog Id="FxUserExit" Width="300" Height="168" Title="foxsync">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="270" Height="18" Text="{\Big}Cancelled" Transparent="yes" NoPrefix="yes"/>
+        <Control Id="What" Type="Text" X="15" Y="44" Width="270" Height="40" Text="Nothing was changed." Transparent="yes" NoPrefix="yes"/>
+        <Control Id="Finish" Type="PushButton" X="229" Y="143" Width="56" Height="17" Text="Close" Default="yes" Cancel="yes"><Publish Event="EndDialog" Value="Exit">1</Publish></Control>
+      </Dialog>
+      <Dialog Id="FxStopDlg" Width="300" Height="168" Title="foxsync">
+        <Control Id="What" Type="Text" X="15" Y="20" Width="270" Height="40" Text="Stop and leave this computer as it was?" Transparent="yes" NoPrefix="yes"/>
+        <Control Id="Yes" Type="PushButton" X="165" Y="143" Width="56" Height="17" Text="Yes"><Publish Event="EndDialog" Value="Exit">1</Publish></Control>
+        <Control Id="No" Type="PushButton" X="229" Y="143" Width="56" Height="17" Text="No" Default="yes" Cancel="yes"><Publish Event="EndDialog" Value="Return">1</Publish></Control>
+      </Dialog>
+      <Dialog Id="FxErrorDlg" Width="300" Height="168" Title="foxsync" ErrorDialog="yes" NoMinimize="yes">
+        <Control Id="ErrorText" Type="Text" X="15" Y="15" Width="270" Height="110" TabSkip="no" NoPrefix="yes"/>
+        <Control Id="A" Type="PushButton" X="100" Y="143" Width="56" Height="17" Text="Abort"><Publish Event="EndDialog" Value="ErrorAbort">1</Publish></Control>
+        <Control Id="C" Type="PushButton" X="100" Y="143" Width="56" Height="17" Text="Cancel"><Publish Event="EndDialog" Value="ErrorCancel">1</Publish></Control>
+        <Control Id="I" Type="PushButton" X="100" Y="143" Width="56" Height="17" Text="Ignore"><Publish Event="EndDialog" Value="ErrorIgnore">1</Publish></Control>
+        <Control Id="N" Type="PushButton" X="100" Y="143" Width="56" Height="17" Text="No"><Publish Event="EndDialog" Value="ErrorNo">1</Publish></Control>
+        <Control Id="O" Type="PushButton" X="100" Y="143" Width="56" Height="17" Text="OK"><Publish Event="EndDialog" Value="ErrorOk">1</Publish></Control>
+        <Control Id="R" Type="PushButton" X="100" Y="143" Width="56" Height="17" Text="Retry"><Publish Event="EndDialog" Value="ErrorRetry">1</Publish></Control>
+        <Control Id="Y" Type="PushButton" X="100" Y="143" Width="56" Height="17" Text="Yes"><Publish Event="EndDialog" Value="ErrorYes">1</Publish></Control>
+      </Dialog>
+      <Dialog Id="FxFilesInUse" Width="300" Height="168" Title="foxsync">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="270" Height="18" Text="{\Big}foxsync is running" Transparent="yes" NoPrefix="yes"/>
+        <Control Id="What" Type="Text" X="15" Y="34" Width="270" Height="20" Text="Close these programs, then press Retry." Transparent="yes" NoPrefix="yes"/>
+        <Control Id="List" Type="ListBox" X="15" Y="58" Width="270" Height="75" Property="FileInUseProcess"/>
+        <Control Id="Exit" Type="PushButton" X="101" Y="143" Width="56" Height="17" Text="Cancel" Cancel="yes"><Publish Event="EndDialog" Value="Exit">1</Publish></Control>
+        <Control Id="Ignore" Type="PushButton" X="165" Y="143" Width="56" Height="17" Text="Ignore"><Publish Event="EndDialog" Value="Ignore">1</Publish></Control>
+        <Control Id="Retry" Type="PushButton" X="229" Y="143" Width="56" Height="17" Text="Retry" Default="yes"><Publish Event="EndDialog" Value="Retry">1</Publish></Control>
+      </Dialog>
+    </UI>
+  </Fragment>
 </Wix>

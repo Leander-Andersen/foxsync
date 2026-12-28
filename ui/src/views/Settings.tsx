@@ -10,6 +10,7 @@ import type { SyncSettings } from "../types";
 import { Banner, Chip, CopyButton, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
 import { safeApproveUrl } from "./Setup";
 import { Uninstall } from "./Uninstall";
+import { HealthSettings } from "./health";
 import { DiagSetting } from "./Diagnostics";
 
 const NEVER = [
@@ -259,6 +260,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
               <BackgroundSync status={status} />
             </div>
           </section>
+          <HealthSettings />
           <section class="block" aria-label="Server address">
             <header>
               <h3>Server</h3>

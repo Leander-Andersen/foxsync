@@ -69,6 +69,8 @@ spoil_msi() { # <description> <word the check must say> <sql>
 }
 spoil_msi "SERVER not secure" "SERVER is not in SecureCustomProperties" "UPDATE \`Property\` SET \`Value\`='WIX_UPGRADE_DETECTED' WHERE \`Property\`='SecureCustomProperties'"
 spoil_msi "a program that runs while installing" "custom actions" "INSERT INTO \`CustomAction\` (\`Action\`, \`Type\`, \`Source\`, \`Target\`) VALUES ('Run', 3090, 'foxsyncw.exe', 'x')"
+spoil_msi "the program started while installing" "starts a program" "INSERT INTO \`InstallExecuteSequence\` (\`Action\`, \`Sequence\`) VALUES ('RepairOwn', 6000)"
+spoil_msi "another start from the window" "the window starts" "INSERT INTO \`ControlEvent\` (\`Dialog_\`, \`Control_\`, \`Event\`, \`Argument\`, \`Condition\`, \`Ordering\`) VALUES ('FxWelcomeDlg', 'Install', 'DoAction', 'RepairOwn', '1', 9)"
 spoil_msi "a Run key" "registry values" "INSERT INTO \`Registry\` (\`Registry\`, \`Root\`, \`Key\`, \`Name\`, \`Value\`, \`Component_\`) VALUES ('r', 2, 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'foxsync', 'x', 'Menu')"
 spoil_msi "another upgrade code" "upgrade code" "UPDATE \`Property\` SET \`Value\`='{11111111-1111-1111-1111-111111111111}' WHERE \`Property\`='UpgradeCode'"
 spoil_msi "no downgrade condition" "launch conditions" "DELETE FROM \`LaunchCondition\`"

@@ -34,6 +34,7 @@ type pace struct {
 	wake       *sync.Cond
 	limit, top int
 	running    int
+	peak       int // most that ran at once
 	now        func() time.Time
 
 	since time.Time // start of the measured round
@@ -92,6 +93,7 @@ func (p *pace) run(ctx context.Context, n int, job func(ctx context.Context, i i
 			break
 		}
 		p.running++
+		p.peak = max(p.peak, p.running)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -117,6 +119,9 @@ func (p *pace) run(ctx context.Context, n int, job func(ctx context.Context, i i
 	}
 	return first
 }
+
+// peaked is how many jobs ran at once at most.
+func (p *pace) peaked() int { p.mu.Lock(); defer p.mu.Unlock(); return p.peak }
 
 func (p *pace) strain() { p.mu.Lock(); p.strained(); p.mu.Unlock() }
 
@@ -157,6 +162,13 @@ func (e *Engine) fetchBlobs(ctx context.Context, ids []string) error {
 	h, done := e.wide(n)
 	defer done()
 	p := e.newPace()
+	if m := api.MeterOf(ctx); m != nil {
+		began := time.Now()
+		defer func() {
+			m.Transfer.Add(int64(time.Since(began)))
+			m.Parallel.Store(max(m.Parallel.Load(), int64(p.peaked())))
+		}()
+	}
 	return p.run(ctx, n, func(ctx context.Context, i int) (int64, error) {
 		part := ids[i*size : min((i+1)*size, len(ids))]
 		var bytes int64
@@ -252,8 +264,19 @@ func (e *Engine) uploadBundles(ctx context.Context, n int, seal func(i int) ([]a
 	h, done := e.wide(n)
 	defer done()
 	p := e.newPace()
+	if m := api.MeterOf(ctx); m != nil {
+		began := time.Now()
+		defer func() {
+			m.Transfer.Add(int64(time.Since(began)))
+			m.Parallel.Store(max(m.Parallel.Load(), int64(p.peaked())))
+		}()
+	}
 	return p.run(ctx, n, func(ctx context.Context, i int) (int64, error) {
+		began := time.Now()
 		blobs, err := seal(i)
+		if m := api.MeterOf(ctx); m != nil {
+			m.Encrypt.Add(int64(time.Since(began)))
+		}
 		if err != nil {
 			return 0, err
 		}

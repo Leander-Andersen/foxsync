@@ -28,6 +28,7 @@ import (
 	"foxsync/internal/diag"
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
+	"foxsync/internal/health"
 	"foxsync/internal/link"
 	"foxsync/internal/localui"
 	"foxsync/internal/platform"
@@ -194,8 +195,12 @@ usage: foxsync <command> [flags]
                                       conflicts, and says what to do about each problem. Changes nothing, except that a missing
                                       or doubled menu entry is put right. Exit status:
                                       0 everything fine, 1 warnings only, 2 something is wrong
-  diagnostics [on|off|show]           whether your account sends diagnostics (which step failed, how often; never
+  diagnostics [off|errors|detailed|show]
+                                      whether your account sends diagnostics (which step failed, how often; never
                                       names, paths or messages); show: the last events exactly as they were sent
+  repair                              put foxsync on this computer right: missing program files (from the signed
+                                      release of the same version), start at sign-in, menu entries, background sync;
+                                      status says first whether anything is wrong
   version                            version and commit
 
 exit status: 0 ok, 1 error, 2 usage, 3 conflict (remote head moved; nothing changed locally)
@@ -214,6 +219,10 @@ func main() {
 	platform.WaitForParentAtStart() // a Windows re-exec: let the old process finish exiting (and release its locks) first
 	if len(os.Args) > 1 && (os.Args[1] == "daemon" || os.Args[1] == "tray") {
 		platform.HideConsole() // started by Task Scheduler or the Run key on Windows: no console window to keep open
+	}
+	leaveOwnFolder(exePath, runtime.GOOS)                            // before a handover: the program started there would inherit the folder
+	if code, done := starterFirst(os.Args[1:], runtime.GOOS); done { // a broken or older own copy of a starter
+		os.Exit(code)
 	}
 	if code, handed := handOver(os.Args[1:]); handed {
 		os.Exit(code)
@@ -307,6 +316,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return diagUpdated(st, rest, cmdUpdate(ctx, st, rest, out, errw))
 	case "diagnostics":
 		return cmdDiagnostics(ctx, st, rest, out)
+	case "repair":
+		return cmdRepair(ctx, st, rest, out)
 	case "enroll":
 		return cmdEnroll(ctx, st, rest, in, out, errw)
 	case "unlock":
@@ -451,6 +462,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			return err
 		}
 		return cmdDaemon(ctx, st, *iv, *poll, *tick, *pushEvery, *pollEvery, errw)
+	}
+
+	if cmd == "status" { // first, and without the server: a broken computer may not get further
+		if cfg, err := st.LoadConfig(); err == nil && cfg.DeviceID != "" {
+			printHealth(out, health.Check(healthEnv(st)))
+		}
 	}
 
 	// everything below needs an enrolled device with a master key
@@ -1391,6 +1408,10 @@ func printPush(out io.Writer, res []engine.LayerResult) {
 // printUnreadable names browsers that are installed in a way foxsync cannot read, instead of leaving them out.
 func printUnreadable(out io.Writer, home string, extra []discover.Root) {
 	for _, u := range discover.UnreadableBrowsers(home, extra) {
+		if u.Browser == "" { // one sentence for several browsers
+			fmt.Fprintf(out, "  %s\n", u.Why)
+			continue
+		}
 		fmt.Fprintf(out, "  not listed: %s: %s\n", discover.BrowserTitle(u.Browser), u.Why)
 	}
 }
@@ -1454,7 +1475,7 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 	}
 	// which process holds the lock: foxsync doctor on Windows cannot ask the system for that (best effort)
 	_ = fsutil.WriteFileAtomic(st.DataPath("daemon.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
-	o := daemon.Options{Log: errw, Tick: tick, Version: version, NotifyAt: daemonNotifyAt(st)}
+	o := daemon.Options{Log: errw, Tick: tick, Version: version, Exe: exePath, NotifyAt: daemonNotifyAt(st)}
 	o.StopRequested = func() bool { return service.StopRequested(st.Env) }
 	o.StopSoft = service.StopSoft
 	// a binary installed by hand (foxsync update, the GUI, the tray, --rollback) is picked up within a tick
@@ -1497,7 +1518,7 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	if *port < 0 || *port > 65535 {
 		return usageErr("--port must be 0-65535")
 	}
-	opts := localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Commit: commitID(), Update: func(ctx context.Context) (map[string]any, error) { return updateInfo(ctx, st) }, Install: func(ctx context.Context, out io.Writer) error {
+	opts := localui.Options{Port: *port, Idle: time.Duration(*idle) * time.Minute, Version: version, Commit: commitID(), Exe: exePath, Update: func(ctx context.Context) (map[string]any, error) { return updateInfo(ctx, st) }, Install: func(ctx context.Context, out io.Writer) error {
 		return diagUpdated(st, nil, cmdUpdate(ctx, st, nil, out, io.Discard))
 	}, Assets: uiassets.FS(), Log: errw, BinaryReplaced: func() bool { return release.Replaced(exePath) }}
 	if platform.Starter(exePath) { // the computer-wide program: it installs, and never removes itself

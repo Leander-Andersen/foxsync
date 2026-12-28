@@ -28,8 +28,8 @@ export function LocalProfiles() {
         <RefreshBar onRefresh={lp.reload} loading={lp.loading} updatedAt={lp.updatedAt} label="Rescan" />
       </PageHead>
       {(unreadable.data ?? []).map((u) => (
-        <Banner key={u.browser + u.why} level="warn" title={`${familyName(u.browser)} is not listed`}>
-          {u.why[0]!.toUpperCase() + u.why.slice(1)}.
+        <Banner key={u.browser + u.why} level="warn" title={u.browser ? `${familyName(u.browser)} is not listed` : u.why}>
+          {u.browser && u.why[0]!.toUpperCase() + u.why.slice(1) + "."}
         </Banner>
       ))}
       {ps.length === 0 ? (

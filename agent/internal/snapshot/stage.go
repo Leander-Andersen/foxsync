@@ -216,6 +216,8 @@ type Staged struct {
 	Prefs     map[string]prefs.Map // layer target ("common"|"native") -> prefs
 	Bookmarks *places.Tree
 	Warnings  []string
+	// LeftPrefs counts the settings the rules do not sync (for the detailed diagnostics).
+	LeftPrefs int
 	// Notes: what is not synced by its nature, not because something is wrong (an unpacked extension).
 	Notes []string
 	// Deferred lists files left out of this snapshot because the browser held them locked
@@ -603,6 +605,8 @@ func StageWith(profileDir, stageRoot string, pol *policy.Policy, opts StageOpts)
 					s.Prefs[policy.Common][name] = v
 				case policy.Native:
 					s.Prefs[policy.Native][name] = v
+				default:
+					s.LeftPrefs++
 				}
 			}
 			return nil

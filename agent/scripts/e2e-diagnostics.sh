@@ -169,7 +169,7 @@ gui() { # <home> <port>: the local app of that computer
   FOXSYNC_HOME=$1 $FS ui --no-open --port $2 > "$SCR/ui$2.log" 2>&1 & PIDS="$PIDS $!"
   wait_for 20 session_url "$1"
 }
-page_phase() { local out; out=$(cd "$UI" && DG_PHASE=$1 DG_EMAIL=$2 DG_LOCAL=${3:-} node tests/diag.mjs 2>&1); echo "$out"; PASS=$((PASS + $(grep -c '^ *PASS:' <<<"$out"))); FAILN=$((FAILN + $(grep -c '^ *FAIL:' <<<"$out"))); grep -q '^ *PASS: no page errors' <<<"$out" || bad "the $1 pages did not finish"; }
+page_phase() { local out; out=$(cd "$UI" && DG_PHASE=$1 DG_EMAIL=$2 DG_LOCAL=${3:-} node tests/${PAGES:-diag}.mjs 2>&1); echo "$out"; PASS=$((PASS + $(grep -c '^ *PASS:' <<<"$out"))); FAILN=$((FAILN + $(grep -c '^ *FAIL:' <<<"$out"))); grep -q '^ *PASS: no page errors' <<<"$out" || bad "the $1 pages did not finish"; }
 other_computer() { # <home> <email> <device name>
   mkdir -p "$1"; mkprofile "$1" .mozilla/firefox abc123.default-release
   E2E_USER=$2 FOXSYNC_HOME=$1 enroll_with_approval "$1" "$3" > "$SCR/enroll-$3.out" 2>&1 || { cat "$SCR/enroll-$3.out"; exit 1; }
@@ -186,6 +186,29 @@ FOXSYNC_HOME=$SCR/machD $FS daemon --tick 200ms > "$SCR/daemonD.log" 2>&1 & DD=$
 check "the other account's event arrives" wait_for 30 has push no_permission
 kill -TERM $DD; wait $DD 2>/dev/null
 page_phase admin dora@example.org
+
+echo "##### the detailed level: asked for, chosen by the person, seen step by step"
+D() { FOXSYNC_HOME=$SCR/machD $FS "$@"; }
+PAGES=diag-levels page_phase ask dora@example.org
+check "the command line says the administrator asks" bash -c "FOXSYNC_HOME=$SCR/machD $FS diagnostics | grep -q 'asks you to turn on Detailed'"
+PAGES=diag-levels page_phase person dora@example.org
+check "the computer learns the level" bash -c "FOXSYNC_HOME=$SCR/machD $FS diagnostics | grep -q 'Detailed until'"
+echo 'user_pref("browser.startup.homepage", "https://private.example.org/Alice");' >> "$P/prefs.js"
+D sync >/dev/null 2>&1 || bad "sync at the detailed level"
+FOXSYNC_HOME=$SCR/machD $FS daemon --tick 200ms > "$SCR/daemonD2.log" 2>&1 & DD=$!; PIDS="$PIDS $DD"
+has_step() { events | grep -q '"step":"scan"'; }
+check "the steps arrive" wait_for 30 has_step
+kill -TERM $DD; wait $DD 2>/dev/null
+Ac admin diagnostics --since 1h > "$SCR/admin-diag.txt" 2>&1
+check "the administrator's command line lists the steps" grep -q "Shop scan ok" "$SCR/admin-diag.txt"
+check "in at most 30 lines" [ "$(wc -l < "$SCR/admin-diag.txt")" -le 30 ]
+check "and as JSON" bash -c "FOXSYNC_HOME=$HOMEA $FS admin diagnostics --computer Shop --json | python3 -I -c 'import json,sys;assert json.load(sys.stdin)[\"rows\"]'"
+events > "$SCR/steps.json"
+for word in private.example.org Alice homepage prefs.js abc123; do
+  check "no step holds '$word'" bash -c '! python3 -I -c "import json,sys;print(json.dumps(json.load(open(sys.argv[1]))[\"steps\"]))" "$2" | grep -qiF -- "$1"' _ "$word" "$SCR/steps.json"
+done
+PAGES=diag-levels page_phase timeline dora@example.org
+check "back to errors" bash -c "FOXSYNC_HOME=$SCR/machD $FS diagnostics errors | grep -q 'errors only'"
 
 echo "##### a server without the module"
 bash "$H/e2e-worker.sh" stop >/dev/null 2>&1

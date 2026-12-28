@@ -75,9 +75,22 @@ def check_msi(msi, program, version, tmp):
     summary = run("msiinfo", "suminfo", msi)
     need("Template: x64;1033" in summary, "msi: not a 64-bit package")
 
-    # nothing runs while it installs: the one custom action copies a property
-    actions = [(r["Action"], r["Type"], r["Source"], r["Target"]) for r in rows(msi, "CustomAction")]
-    need(actions == [("KeepServer", "51", "SERVER", "[SAVEDSERVER]")], f"msi: custom actions are {actions}")
+    # nothing runs while it installs: one custom action copies a property; the two that start the installed program are
+    # in no sequence, only the window's last page calls them, as the person who runs the window (210 = an installed
+    # program, not waited for)
+    actions = sorted((r["Action"], r["Type"], r["Source"], r["Target"]) for r in rows(msi, "CustomAction"))
+    need(actions == [("KeepServer", "51", "SERVER", "[SAVEDSERVER]"), ("OpenFoxsync", "210", "foxsyncw.exe", ""),
+                     ("RepairOwn", "210", "foxsyncw.exe", "repair")], f"msi: custom actions are {actions}")
+    for t in ("InstallExecuteSequence", "InstallUISequence", "AdminExecuteSequence", "AdminUISequence", "AdvtExecuteSequence"):
+        need(not [r for r in rows(msi, t) if r["Action"] in ("OpenFoxsync", "RepairOwn")], f"msi: {t} starts a program")
+    starts = sorted((r["Dialog_"], r["Control_"], r["Argument"]) for r in rows(msi, "ControlEvent") if r["Event"] == "DoAction")
+    need(starts == [("FxExitDialog", "Finish", "OpenFoxsync"), ("FxExitDialog", "Finish", "RepairOwn")],
+         f"msi: the window starts {starts}")
+    dialogs = sorted(r["Dialog"] for r in rows(msi, "Dialog"))
+    need(dialogs == sorted("Fx" + n for n in ("ErrorDlg", "ExitDialog", "FatalError", "FilesInUse", "MaintenanceDlg", "ProgressDlg",
+                                              "StopDlg", "UserExit", "WelcomeDlg", "WelcomeSetDlg")), f"msi: dialogs are {dialogs}")
+    shown = {r["Action"]: (int(r["Sequence"]), r["Condition"]) for r in rows(msi, "InstallUISequence")}
+    need(shown.get("FxMaintenanceDlg", (0, ""))[1] == 'Installed AND REMOVE<>"ALL"', "msi: when Repair and Remove are offered")
     need(not [r for r in rows(msi, "Binary")], "msi: it carries a Binary stream (code that could run)")
     for t in ("ServiceInstall", "ServiceControl", "Environment", "IniFile", "RemoveFile", "RemoveIniFile"):
         need(not rows(msi, t), f"msi: the table {t} is not empty")
@@ -122,6 +135,8 @@ def check_msi(msi, program, version, tmp):
     need({p: loc.get(s) for p, s in search.items()} == {
         "SAVEDSERVER": ("2", "Software\\foxsync", "ServerUrl", "18"),
         "SAVEDBUILD": ("2", "Software\\foxsync", "Build-" + n["TRIPLE"], "18"),
+        "POLICYSERVER": ("2", "Software\\Policies\\foxsync", "ServerUrl", "18"),
+        "USERPOLICYSERVER": ("1", "Software\\Policies\\foxsync", "ServerUrl", "18"),
     }, "msi: the registry searches are wrong (18 = the 64-bit view)")
 
     cuts = [(r["Directory_"], r["Name"], r["Target"], r["Arguments"]) for r in rows(msi, "Shortcut")]

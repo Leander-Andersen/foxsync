@@ -1,3 +1,4 @@
+import { HEALTH_COLUMNS, healthOf } from "./health";
 import { revokeDevice, type DeviceCtx, type UserCtx } from "./auth";
 import { acceptInvite } from "./invites";
 import { HttpError, auditStmt, json, parseUlid, readJson, validName } from "./util";
@@ -80,12 +81,14 @@ export async function renameAccount(req: Request, env: Env, u: UserCtx, accountI
 export async function listDevices(env: Env, accountId: string): Promise<Response> {
   const { results } = await env.DB.prepare(
     `SELECT id, name, pubkey, created_at, last_seen_at, revoked_at, agent_version, agent_version_at,
-            EXISTS (SELECT 1 FROM hardware_blocks b WHERE b.device_id = devices.id) AS blocked FROM devices
+            EXISTS (SELECT 1 FROM hardware_blocks b WHERE b.device_id = devices.id) AS blocked, ${HEALTH_COLUMNS} FROM devices
       WHERE account_id = ?1 ORDER BY created_at DESC LIMIT 500`,
   )
     .bind(accountId)
     .all();
-  return json({ devices: results.map((r) => ({ ...r, blocked: r.blocked === 1 })) });
+  return json({
+    devices: results.map(({ health, health_at, health_version, ...r }) => ({ ...r, blocked: r.blocked === 1, health: healthOf({ health, health_at, health_version, agent_version: r.agent_version } as Parameters<typeof healthOf>[0]) })),
+  });
 }
 
 /**

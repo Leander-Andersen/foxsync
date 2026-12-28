@@ -180,18 +180,32 @@ var installs = map[string][]struct{ how, dir string }{
 	OperaGX:  {{"Snap", "snap/opera-gx"}, {"Flatpak", ".var/app/com.opera.opera-gx"}},
 }
 
+// notOnWindows is the one line that names every installed browser while Windows is switched off. It belongs to no
+// single browser, so Browser is empty and Why is the whole sentence.
+func notOnWindows(roots []Root) []Unreadable {
+	var names []string
+	for _, r := range roots {
+		if fi, err := os.Stat(r.Path); err == nil && fi.IsDir() { // looked at, never opened
+			names = append(names, BrowserTitle(r.Family))
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	list := names[len(names)-1]
+	if len(names) > 1 {
+		list = strings.Join(names[:len(names)-1], ", ") + " and " + list
+	}
+	return []Unreadable{{Why: "Not synced on Windows yet: " + list + "."}}
+}
+
 // UnreadableBrowsers lists what is installed and yields no profile: a data folder that cannot be opened, a Snap or
 // Flatpak whose profile is not where foxsync looks, or one whose settings lie in the data folder itself (an old layout).
 func UnreadableBrowsers(home string, extra []Root) []Unreadable {
-	var out []Unreadable
 	if runtime.GOOS == "windows" && !ChromiumOnWindows {
-		for _, r := range windowsChromiumRoots(localDataDir(home), appDataDir(home)) {
-			if fi, err := os.Stat(r.Path); err == nil && fi.IsDir() { // looked at, never opened
-				out = append(out, Unreadable{r.Family, "foxsync does not sync Chrome-family browsers on Windows yet"})
-			}
-		}
-		return out
+		return notOnWindows(windowsChromiumRoots(localDataDir(home), appDataDir(home)))
 	}
+	var out []Unreadable
 	roots := ChromiumRoots(home, extra)
 	for _, b := range ChromiumBrowsers {
 		for _, r := range roots {

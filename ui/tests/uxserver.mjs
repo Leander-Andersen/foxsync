@@ -391,6 +391,8 @@ if (PART === "full") {
       events: [{ device_id: "01SEEDDEV00000000000000001", computer: "DESKTOP-001", account: "Person Example 1", at: Date.now(), version: "0.13.0", os: "linux", os_version: "7", arch: "amd64", browser: "firefox", step: "push", code: "quota", kind: "", count: 2, duration_ms: 0, files: 0, bytes: 0, memory_mb: 0 }],
       computers: [{ id: "01SEEDDEV00000000000000001", name: "DESKTOP-001", account: "Person Example 1" }],
       versions: ["0.13.0"],
+      accounts: [],
+      steps: [],
     };
     const d = await open(1280, "admin/diagnostics", {
       "**/app/api/admin/diag*": (r) => r.fulfill({ json: view }),

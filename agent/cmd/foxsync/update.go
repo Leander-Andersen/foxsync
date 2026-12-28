@@ -15,6 +15,7 @@ import (
 	"foxsync/internal/api"
 	"foxsync/internal/desktop"
 	"foxsync/internal/engine"
+	"foxsync/internal/health"
 	"foxsync/internal/localui"
 	"foxsync/internal/platform"
 	"foxsync/internal/release"
@@ -77,6 +78,7 @@ func updaterFor(st *state.State, server string) (*release.Updater, error) {
 	}
 	u := &release.Updater{Server: server, Current: version, Exe: exePath, Floor: st.UpdateFloor, RaiseFloor: st.RaiseUpdateFloor}
 	u.Before = func(ctx context.Context) { learnChannel(ctx, st, server) }
+	u.Observe = diagUpdateStep(st)
 	return u, nil
 }
 
@@ -134,13 +136,14 @@ func targetStatus(a *release.Assessment, autoOn bool) (code, text string) {
 // noteAssessment records the last look at the server's target (GUI, tray and status read it).
 func noteAssessment(st *state.State, a *release.Assessment) {
 	ch := api.SeenChannel()
+	health.NoteWaiting(st, version, a.Action == release.ActUpdate)
 	_ = st.SaveTargetNote(state.TargetNote{Target: a.Target, Rollback: a.Rollback, Action: string(a.Action), Floor: a.Floor, Locked: a.Locked, CheckedAt: time.Now().UnixMilli(), Channel: ch.Name, ChannelSource: ch.Source})
 	if a.Action != release.ActUpdate {
 		_ = st.SetPendingUpdate(nil)
 	}
 }
 
-func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io.Writer) error {
+func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io.Writer) (err error) {
 	if platform.Starter(exePath) {
 		return errStarter
 	}
@@ -169,6 +172,13 @@ func cmdUpdate(ctx context.Context, st *state.State, args []string, out, errw io
 		return nil
 	}
 	u.Restore = true // the user asked: put a removed window-less program back
+	if !*check {
+		defer func() { // the health check says why the last attempt did not work
+			if !errors.Is(err, release.ErrDowngrade) {
+				health.NoteUpdate(st, version, err)
+			}
+		}()
+	}
 	m, err := u.Fetch(ctx)
 	if err != nil {
 		if errors.Is(err, release.ErrPlaceholderKey) {
@@ -337,7 +347,12 @@ func daemonCheckUpdate(ctx context.Context, st *state.State) (string, bool, erro
 // daemonAutoUpdate is the daemon's check. It installs exactly the version the server announced: never a newer one it
 // found itself, never an older one unless the administrator marked an explicit roll back (and then never below the
 // signed floor). It returns whether the binary on disk was replaced.
-func daemonAutoUpdate(ctx context.Context, st *state.State) (bool, string, error) {
+func daemonAutoUpdate(ctx context.Context, st *state.State) (updated bool, detail string, err error) {
+	defer func() {
+		if !errors.Is(err, release.ErrPlaceholderKey) {
+			health.NoteUpdate(st, version, err)
+		}
+	}()
 	u, err := updaterFor(st, "")
 	if err != nil {
 		return false, "", err

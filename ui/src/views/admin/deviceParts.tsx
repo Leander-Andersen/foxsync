@@ -1,4 +1,6 @@
 // What the computers list and the page of one computer share: how a computer is described, and the three dialogs.
+import { computerState } from "../../health";
+import { ComputerPill } from "../health";
 import { useEffect, useState } from "preact/hooks";
 import type { AdminDevice, AdminDeviceDetail, SameDevice } from "../../adminapi/devices";
 import { plural } from "../../format";
@@ -22,7 +24,13 @@ export function hardwareText(d: AdminDevice): string {
 export function StatePill({ d }: { d: AdminDevice }) {
   return (
     <>
-      {d.blocked ? <Pill level="bad">Blocked</Pill> : d.revoked_at ? <Pill level="neutral">Removed</Pill> : <Pill level="ok">Connected</Pill>}
+      {d.blocked ? <Pill level="bad">Blocked</Pill> : d.revoked_at ? <Pill level="neutral">Removed</Pill> : <Pill level={["ok", "server"].includes(computerState(d).kind) ? "ok" : "neutral"}>Connected</Pill>}
+      {!d.blocked && !d.revoked_at && computerState(d).kind !== "server" && (
+        <>
+          {" "}
+          <ComputerPill d={d} now={Date.now()} />
+        </>
+      )}
       {!d.blocked && d.matches_block && (
         <>
           {" "}

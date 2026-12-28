@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func throwaway(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
@@ -317,5 +318,53 @@ func TestTargetMovedBetweenManifestAndSignature(t *testing.T) {
 	f.sig = f.latestSig
 	if _, err := u.Fetch(context.Background()); !errors.Is(err, ErrBadSignature) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// An antivirus program took foxsync.exe away while foxsyncw.exe went on running: the next version must still go in.
+func TestUpdateWhenTheProgramFileIsGone(t *testing.T) {
+	u, f, exe, done := setup(t, nil, "0.0.1")
+	defer done()
+	if err := os.Remove(exe); err != nil {
+		t.Fatal(err)
+	}
+	m, err := u.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := u.Apply(context.Background(), m, false)
+	if err != nil || !res.Updated {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got, _ := os.ReadFile(exe); string(got) != string(f.binary) {
+		t.Fatal("the new program is not there")
+	}
+}
+
+// The steps of an update are reported as they end, and a missing program file shows as that.
+func TestUpdateStepsAreObserved(t *testing.T) {
+	u, _, exe, done := setup(t, nil, "0.0.1")
+	defer done()
+	var seen []string
+	u.Observe = func(step string, _ time.Duration, _ int64, err error) {
+		if errors.Is(err, ErrProgramMissing) {
+			step += " missing"
+		} else if err != nil {
+			step += " failed"
+		}
+		seen = append(seen, step)
+	}
+	if err := os.Remove(exe); err != nil {
+		t.Fatal(err)
+	}
+	m, err := u.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Apply(context.Background(), m, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(seen, ", "); got != "check missing, download, place" {
+		t.Fatal(got)
 	}
 }
