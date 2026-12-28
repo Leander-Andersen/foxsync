@@ -51,6 +51,12 @@ func trayAutostartPath(env paths.Env) string {
 	return filepath.Join(env.XDGConfig, "autostart", "foxsync-tray.desktop")
 }
 
+// AppIconLarge is the same at 256 pixels: what the Windows programs carry (cmd/foxsync/gen).
+func AppIconLarge() []byte {
+	b, _ := iconFS.ReadFile("icons/foxsync-256.png")
+	return b
+}
+
 type iconFile struct{ src, dst string }
 
 func iconFiles(env paths.Env) []iconFile {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -71,17 +72,17 @@ func TestResource(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := f.Section(".rsrc")
-		if f.Machine != pe.IMAGE_FILE_MACHINE_AMD64 || s == nil || len(s.Relocs) != 2 {
-			t.Fatal("not an amd64 object with two relocated resources")
+		if f.Machine != pe.IMAGE_FILE_MACHINE_AMD64 || s == nil || len(s.Relocs) != 4 {
+			t.Fatal("not an amd64 object with four relocated resources")
 		}
 		data, err := s.Data()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := resourceAt(data, int(s.Relocs[1].VirtualAddress), 24); string(got) != manifest {
+		if got := resourceAt(data, int(s.Relocs[3].VirtualAddress), 24); string(got) != manifest {
 			t.Fatalf("manifest: %q", got)
 		}
-		entry := int(s.Relocs[0].VirtualAddress)
+		entry := int(s.Relocs[2].VirtualAddress)
 		start, size := int(le.Uint32(data[entry:])), int(le.Uint32(data[entry+4:]))
 		info := data[start : start+size]
 		p := &parsed{strings: map[string]string{}}
@@ -90,7 +91,7 @@ func TestResource(t *testing.T) {
 		}
 		table := "/VS_VERSION_INFO/StringFileInfo/040904b0/"
 		want := map[string]string{table + "FileDescription": "foxsync", table + "ProductName": "foxsync",
-			table + "FileVersion": c.version, table + "ProductVersion": c.version}
+			table + "FileVersion": c.version, table + "ProductVersion": c.version, table + "LegalCopyright": copyright}
 		if !maps.Equal(p.strings, want) {
 			t.Fatalf("strings: %q", p.strings)
 		}
@@ -141,5 +142,26 @@ func TestManifestAsksForNoRights(t *testing.T) {
 	}
 	if !strings.Contains(manifest, `level="asInvoker"`) || strings.Contains(manifest, "requireAdministrator") {
 		t.Fatal("the programs run as the person who starts them")
+	}
+}
+
+// Both programs show foxsync's icon and say whose they are.
+func TestIconAndCopyright(t *testing.T) {
+	list := resources("0.14.0-b.2", [4]uint16{0, 14, 0, 2})
+	var kinds []uint32
+	for _, r := range list {
+		kinds = append(kinds, r.kind)
+	}
+	if !slices.Equal(kinds, []uint32{3, 14, 16, 24}) {
+		t.Fatalf("resource types %v: icon, group, version, manifest, in this order", kinds)
+	}
+	png, group := list[0].data, list[1].data
+	if !bytes.HasPrefix(png, []byte("\x89PNG")) || len(group) != 20 || group[6] != 0 || le.Uint32(group[14:]) != uint32(len(png)) || le.Uint16(group[18:]) != 1 {
+		t.Fatalf("the icon group does not name the 256 pixel picture: %v", group)
+	}
+	p := &parsed{strings: map[string]string{}}
+	parse(t, list[2].data, 0, "", p)
+	if got := p.strings["/VS_VERSION_INFO/StringFileInfo/040904b0/LegalCopyright"]; !strings.Contains(got, "Copyright") {
+		t.Fatalf("copyright %q", got)
 	}
 }
