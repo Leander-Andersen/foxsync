@@ -41,7 +41,7 @@ export function Installers() {
     <>
       {head}
       <p>
-        Version <strong class="mono">{i.version}</strong>. Each file only puts a starter on the computer: every person's own foxsync is installed from this server when they first open it, and updates itself.
+        Version <strong class="mono">{i.version}</strong>. The Debian packages put a starter on the computer; the Windows installer puts foxsync itself into one person's own folder. Either way foxsync then updates itself.
       </p>
 
       {msi && (
@@ -50,30 +50,20 @@ export function Installers() {
             <h2>Windows</h2>
           </header>
           <div class="card pad stack">
-            <p data-testid="which-file">
-              <strong>Installing with Intune or any other management tool? Use the MSI.</strong> The .exe is for one person who opens it themselves: started by such a tool it would install for the wrong user.
-            </p>
             <p>{file("windows.msi")}</p>
-            <p>Install for everybody on a computer, without questions (as administrator):</p>
+            <p>Each person opens it themselves; it needs no administrator rights. Without questions, run as that person:</p>
             <CommandBox cmd={`msiexec /i ${msi.name} /qn SERVER=${origin}`} what="install command" />
             <p>Remove it again:</p>
             <CommandBox cmd={`msiexec /x ${msi.name} /qn`} what="removal command" />
-            <Banner level="warn" title="Removing the MSI leaves people's own copies">
-              It removes the starter only. Each person's foxsync stays and goes on syncing. To end that too, remove their computers here, and run <code>"%LOCALAPPDATA%\foxsync\foxsync.exe" uninstall --yes</code> as that person.
-            </Banner>
-            <h3>Intune and other management tools</h3>
-            <p>
-              Upload the MSI and give the same <code>SERVER=</code> argument as above.
-            </p>
-            <p>
-              <strong>Intune</strong> <span class="muted">(not yet tested by us)</span>: line-of-business app, device context, command-line arguments <code>SERVER={origin}</code>, “Ignore app version” set to Yes.
+            <Banner level="warn" title="Do not run it as another account">
+              It installs for the account that runs it: a management tool that runs as SYSTEM would install it for the wrong user.
               {msi.product_code && (
                 <>
                   {" "}
                   Product code: <code class="wrapany">{msi.product_code}</code>
                 </>
               )}
-            </p>
+            </Banner>
             <p>
               <strong>Policy</strong> (Group Policy or your own tool): the text value <code>ServerUrl</code> in <code class="wrapany">{POLICY_KEY}</code>. People cannot change an address set there.
             </p>

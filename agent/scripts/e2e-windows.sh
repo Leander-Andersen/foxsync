@@ -30,8 +30,7 @@ check "Linux has no Task Scheduler entry by default" bash -c "! $FS install-serv
 
 echo "##### Windows installer served by the Worker"
 if [ -n "${FOXSYNC_E2E_SERVER:-}" ] || curl -fsS -m 3 "$SERVER/policy" >/dev/null 2>&1; then
-  check "/install.ps1 is served" bash -c "curl -fsS -m 10 $SERVER/install.ps1 | grep -q 'FoxEd25519'"
-  check "/install.ps1 names this server" bash -c "curl -fsS -m 10 $SERVER/install.ps1 | grep -q \"Origin = '$SERVER'\""
+  check "/install.ps1 only points to the installer" bash -c "curl -fsS -m 10 $SERVER/install.ps1 | grep -q '^throw .*$SERVER/app/#/devices'"
 else
   echo "(no test server reachable; skipped)"
 fi

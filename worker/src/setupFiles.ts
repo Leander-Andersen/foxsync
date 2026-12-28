@@ -19,12 +19,14 @@ const EXE = "foxsyncw-windows-amd64.exe";
 const FILES = {
   "windows.exe": () => EXE,
   "windows.msi": (v: string) => `foxsync-${v}.msi`,
+  // for all users of a computer (a starter): for administrators, not on the pages
+  "windows-all-users.msi": (v: string) => `foxsync-all-users-${v}.msi`,
   "linux-amd64.deb": (v: string) => `foxsync_${v}_amd64.deb`,
   "linux-arm64.deb": (v: string) => `foxsync_${v}_arm64.deb`,
   "linux-armhf.deb": (v: string) => `foxsync_${v}_armhf.deb`,
 } as const;
 type Route = keyof typeof FILES;
-const systemOfRoute = (r: Route): System => (r.startsWith("windows.") ? "windows" : "linux");
+const systemOfRoute = (r: Route): System => (r.startsWith("windows") ? "windows" : "linux");
 
 interface Entry {
   /** the object's file name in agent/<version>/ */
@@ -76,8 +78,11 @@ async function release(env: Env, system: System): Promise<Release> {
     throw new HttpError(503, "release_unverified");
   }
   const files = new Map<Route, Entry>();
+  // a release from before there were two MSIs has one, for all users, under the plain name
+  const old = system === "windows" && !list.files?.[FILES["windows-all-users.msi"](version)];
   for (const route of (Object.keys(FILES) as Route[]).filter((r) => systemOfRoute(r) === system)) {
-    const file = FILES[route](version);
+    if (old && route === "windows.msi") continue;
+    const file = old && route === "windows-all-users.msi" ? FILES["windows.msi"](version) : FILES[route](version);
     const e = (route === "windows.exe" ? manifest : list).files?.[file];
     if (!e || typeof e.size !== "number" || !Number.isSafeInteger(e.size) || e.size <= 0 || e.size > MAX_FILE) continue;
     if (typeof e.sha256 !== "string" || !SHA_RE.test(e.sha256)) continue;
@@ -94,9 +99,10 @@ function hostPart(requestUrl: string): string {
   return u.hostname.replace(/\.+$/, "") + (u.port ? "_" + u.port : "");
 }
 
-/** The name the browser saves the file under. Only the .exe carries the address: foxsync setup reads it from there. */
+/** The name the browser saves the file under. The .exe and the MSI for one person carry the address: foxsync reads it
+ * from there and shows it before it contacts anything. */
 function downloadName(route: Route, e: Entry, requestUrl: string): string {
-  return route === "windows.exe" ? `foxsync-setup-${hostPart(requestUrl)}.exe` : e.file;
+  return route === "windows.exe" || route === "windows.msi" ? `foxsync-setup-${hostPart(requestUrl)}${route.slice(-4)}` : e.file;
 }
 
 /** Objects (key, etag, expected hash) this isolate has read through once and found right. */

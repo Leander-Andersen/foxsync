@@ -50,11 +50,11 @@ async function look(page, name) {
 const WINDOWS = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
 
 if (PHASE === "none") {
-  await step("without installers the page offers the command, as before", async () => {
+  await step("without installers the page has the Linux command and no command for Windows", async () => {
     const p = await open(WINDOWS);
     await p.goto(SERVER + "/app/#/devices");
-    await p.getByTestId("install").getByRole("tab", { name: "Windows" }).waitFor();
     await p.getByTestId("cmdbox").first().waitFor();
+    must(!(await p.getByTestId("install").innerText()).includes("PowerShell"), "a PowerShell line");
     must((await p.getByTestId("download").count()) === 0, "a download without installers");
   });
   await step("the administrator's page says that there are none", async () => {
@@ -63,15 +63,15 @@ if (PHASE === "none") {
     await p.getByText("This server has no installers yet").waitFor();
   });
 } else {
-  await step("Windows: the download first, what Windows will say, the connect link, the command closed", async () => {
+  await step("Windows: the installer first, what Windows may say, the connect link, no command", async () => {
     const p = await open(WINDOWS);
     await p.goto(SERVER + "/app/#/devices");
     const main = p.getByTestId("download-main");
     await main.waitFor();
-    must((await main.innerText()) === "Download foxsync for Windows" && (await main.getAttribute("href")) === "/agent/setup/windows.exe", "main button");
-    await p.getByTestId("publisher").getByText("Run anyway").waitFor();
+    must((await main.innerText()) === "Download foxsync for Windows" && (await main.getAttribute("href")) === "/agent/setup/windows.msi", "main button");
+    await p.getByTestId("publisher").getByText("your decision").waitFor();
     must((await p.getByTestId("connect-link").getAttribute("href")) === "foxsync://connect/" + new URL(SERVER).host, "connect link");
-    must(!(await p.getByTestId("cmdbox").first().isVisible()), "the command is in view");
+    must((await p.getByTestId("cmdbox").count()) === 0 && !(await p.getByTestId("install").innerText()).includes("terminal"), "a command for Windows");
     await p.getByText("Nothing happened?").waitFor();
     await look(p, "person-windows");
     const [dl] = await Promise.all([p.waitForEvent("download"), main.click()]);
@@ -95,7 +95,7 @@ if (PHASE === "none") {
     await p.getByRole("navigation", { name: "Administration" }).getByRole("link", { name: "Installers" }).waitFor();
     await p.getByTestId("installers-windows").waitFor();
     const t = await p.locator("body").innerText();
-    for (const want of [`msiexec /i foxsync-${V}.msi /qn SERVER=${SERVER}`, `msiexec /x foxsync-${V}.msi /qn`, "Removing the MSI leaves people's own copies", "not yet tested by us", "Use the MSI", "wrong user", "Intune and other management tools", " MB", "ServerUrl", "/etc/foxsync/server", "AppLocker", "Smart App Control", "Product code", "openssl pkeyutl -verify"])
+    for (const want of [`msiexec /i foxsync-${V}.msi /qn SERVER=${SERVER}`, `msiexec /x foxsync-${V}.msi /qn`, "needs no administrator rights", "Do not run it as another account", " MB", "ServerUrl", "/etc/foxsync/server", "AppLocker", "Smart App Control", "Product code", "openssl pkeyutl -verify"])
       must(t.includes(want), "missing: " + want);
     await look(p, "admin-installers");
   });

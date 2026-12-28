@@ -18,6 +18,7 @@ const V = "0.13.0";
 const names = (v: string) => ({
   "windows.exe": "foxsyncw-windows-amd64.exe",
   "windows.msi": `foxsync-${v}.msi`,
+  "windows-all-users.msi": `foxsync-all-users-${v}.msi`,
   "linux-amd64.deb": `foxsync_${v}_amd64.deb`,
   "linux-arm64.deb": `foxsync_${v}_arm64.deb`,
   "linux-armhf.deb": `foxsync_${v}_armhf.deb`,
@@ -39,7 +40,7 @@ async function publish(v: string, opts: { installers?: boolean; legacy?: boolean
   for (const route of ROUTES) {
     bytes[route] = content(++i + [...v].reduce((a, c) => a * 7 + c.charCodeAt(0), 0), opts.size ?? 2000 + i);
     await env.BLOBS.put(`agent/${v}/${n[route]}`, bytes[route]);
-    entries[n[route]] = { sha256: await sha(bytes[route]), size: bytes[route].length, ...(route === "windows.msi" ? { product_code: CODE } : {}) };
+    entries[n[route]] = { sha256: await sha(bytes[route]), size: bytes[route].length, ...(route.endsWith(".msi") ? { product_code: CODE } : {}) };
   }
   const exe = entries[n["windows.exe"]]!;
   delete entries[n["windows.exe"]];
@@ -80,7 +81,7 @@ describe("installer downloads", () => {
       for (let pass = 0; pass < 2; pass++) {
         const r = await get("/agent/setup/" + route);
         expect(r.status).toBe(200);
-        expect(r.headers.get("content-disposition")).toBe(`attachment; filename="${route === "windows.exe" ? "foxsync-setup-foxsync.example.org.exe" : n[route]}"`);
+        expect(r.headers.get("content-disposition")).toBe(`attachment; filename="${route === "windows.exe" || route === "windows.msi" ? "foxsync-setup-foxsync.example.org" + route.slice(-4) : n[route]}"`);
         expect(r.headers.get("content-type")).toBe("application/octet-stream");
         expect(r.headers.get("x-content-type-options")).toBe("nosniff");
         expect(r.headers.get("cache-control")).toBe("no-cache");
@@ -113,7 +114,7 @@ describe("installer downloads", () => {
     const r = await get("/agent/setup/windows.msi", { method: "HEAD" });
     expect(r.status).toBe(200);
     expect(r.headers.get("content-length")).toBe(String(bytes["windows.msi"].length));
-    expect(r.headers.get("content-disposition")).toContain(`foxsync-${V}.msi`);
+    expect(r.headers.get("content-disposition")).toContain("foxsync-setup-foxsync.example.org.msi");
     expect((await body(r)).length).toBe(0);
   });
 
@@ -178,13 +179,23 @@ describe("installer downloads", () => {
     expect([r.status, await r.json()]).toEqual([200, { version: null, files: {} }]);
   });
 
+  // a release built before there were two MSIs: its one MSI is the one for all users
+  it("does not offer an older release's MSI as the one for one person", async () => {
+    await publish(V);
+    const n = names(V);
+    const list = { kind: "installers", version: V, files: { [n["windows.msi"]]: { sha256: await sha(bytes["windows.msi"]), size: bytes["windows.msi"].length } } };
+    await put(`agent/${V}/installers.json`, JSON.stringify(list));
+    expect((await get("/agent/setup/windows.msi")).status).toBe(404);
+    expect(await body(await get("/agent/setup/windows-all-users.msi"))).toEqual(bytes["windows.msi"]);
+  });
+
   it("says no_installer for a missing file and leaves it out of info.json", async () => {
     await publish(V);
     await env.BLOBS.delete(`agent/${V}/foxsync_${V}_armhf.deb`);
     const r = await get("/agent/setup/linux-armhf.deb");
     expect([r.status, await code(r)]).toEqual([404, "no_installer"]);
     const i = (await (await get("/agent/setup/info.json")).json()) as { files: object };
-    expect(Object.keys(i.files).sort()).toEqual(["linux-amd64.deb", "linux-arm64.deb", "windows.exe", "windows.msi"]);
+    expect(Object.keys(i.files).sort()).toEqual(["linux-amd64.deb", "linux-arm64.deb", "windows-all-users.msi", "windows.exe", "windows.msi"]);
   });
 
   it("serves nothing from a list that is unsigned, changed, of another version or of another kind", async () => {
@@ -226,7 +237,7 @@ describe("installer downloads", () => {
     const i = (await r.json()) as { version: string; files: Record<string, object> };
     expect(i.version).toBe(V);
     expect(i.files["windows.exe"]).toEqual({ name: "foxsync-setup-sync.example.org_8443.exe", size: bytes["windows.exe"].length, sha256: await sha(bytes["windows.exe"]) });
-    expect(i.files["windows.msi"]).toEqual({ name: `foxsync-${V}.msi`, size: bytes["windows.msi"].length, sha256: await sha(bytes["windows.msi"]), product_code: CODE });
+    expect(i.files["windows.msi"]).toEqual({ name: "foxsync-setup-sync.example.org_8443.msi", size: bytes["windows.msi"].length, sha256: await sha(bytes["windows.msi"]), product_code: CODE });
     expect((await get("/agent/setup/info.json", { method: "HEAD" })).status).toBe(200);
   });
 
