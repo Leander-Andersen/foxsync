@@ -524,7 +524,12 @@ func accountStorageCLI(ctx context.Context, e *engine.Engine, id, profile string
 		if asJSON {
 			return json.NewEncoder(out).Encode(done)
 		}
-		fmt.Fprintf(out, "%d old version(s) deleted, %s freed\n", done.Removed, bytesText(done.Before-done.After))
+		_, _, free := st.sizes(profile)
+		freed := done.Before - done.After
+		fmt.Fprintf(out, "%d old version(s) deleted, %s freed now\n", done.Removed, bytesText(freed))
+		if free > freed {
+			fmt.Fprintf(out, "another %s goes within a day\n", bytesText(free-freed))
+		}
 		return nil
 	}
 	if asJSON {

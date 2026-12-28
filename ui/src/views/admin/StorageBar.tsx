@@ -27,7 +27,7 @@ export function StorageBar({ segs, title, small, scale }: { segs: Seg[]; title: 
       </div>
       {!small && (
         <ul class="slegend" data-testid="slegend">
-          {segs.map((s) => (
+          {segs.filter((s) => s.bytes > 0 || s.key === "now").map((s) => (
             <li key={s.key} data-seg={s.key}>
               <span class={"dot c-" + s.color} aria-hidden="true" />
               <span>{s.label}</span> <strong>{bytes(s.bytes)}</strong>

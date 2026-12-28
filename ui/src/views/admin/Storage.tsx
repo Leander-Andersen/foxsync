@@ -24,7 +24,7 @@ function CleanUp({ s, profile, free, count, onDone }: { s: AccountStorage; profi
       <p>
         {count > 0 ? (
           <>
-            Cleaning up now deletes <strong>{plural(count, "old version")}</strong> and frees <strong>{bytes(free)}</strong>. What is in use now stays. This cannot be undone.
+            Cleaning up now deletes <strong>{plural(count, "old version")}</strong> and frees <strong>{bytes(free)}</strong>. What is in use now stays. This cannot be undone. Room taken less than a day ago comes back a day later.
           </>
         ) : (
           "Nothing to clean up: the backup settings keep every version there is."
@@ -40,7 +40,10 @@ function CleanUp({ s, profile, free, count, onDone }: { s: AccountStorage; profi
           onDone={async () => {
             try {
               const r = await adm().cleanup(s.account.id, profile);
-              toast(`Cleanup done: ${plural(r.snapshots_removed, "version")} deleted, ${bytes(r.bytes_before - r.bytes_after)} freed.`);
+              // what was stored less than a day ago is removed a day after (an upload still running may need it)
+              const freed = r.bytes_before - r.bytes_after;
+              const later = free - freed;
+              toast(`Cleanup done: ${plural(r.snapshots_removed, "version")} deleted, ${bytes(freed)} freed now.${later > 0 ? ` Another ${bytes(later)} goes within a day.` : ""}`);
             } catch (e) {
               toast((e as Error).message);
             }
@@ -67,7 +70,7 @@ export function AccountStorageCard({ id }: { id: string }) {
   const loose = Math.max(0, s.used_bytes - totalOf(all));
   const room = s.limit_bytes === null ? 0 : Math.max(0, s.limit_bytes - s.used_bytes);
   const list: Seg[] = segs(all);
-  if (loose > 0) list.push({ key: "loose", label: "Unfinished uploads", bytes: loose, color: "other" });
+  if (loose > 0) list.push({ key: "loose", label: "Not used, goes within a day", bytes: loose, color: "other" });
   if (s.limit_bytes !== null) list.push({ key: "room", label: "Free", bytes: room, color: "room" });
   const rows = s.profiles.map((p) => ({ ...p, t: add(s.parts.filter((x) => x.profile_id === p.id)) })).sort((a, b) => totalOf(b.t) - totalOf(a.t) || a.name.localeCompare(b.name));
   const biggest = Math.max(1, ...rows.map((r) => totalOf(r.t)));

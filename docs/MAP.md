@@ -52,6 +52,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | invitations, the Cloudflare login list, reading a file of people | `worker/src/{invites,inviteMail,inviteState,accessList,listConnection,listApi}.ts`, `ui/src/csv.ts`, `ui/src/views/admin/{Invites,InviteFile,ListConnect}.tsx`; `e2e-invites.sh`, `e2e-connect.sh` | 100 |
 | mail settings, SMTP client, smtp2go API, mail queue | `worker/src/{mail,smtp,smtpSocket,mailApi,mailQueue}.ts`, `routes/mail.ts`; page `ui/src/views/admin/Mail.tsx`; `e2e-mail.sh` | 98 |
 | storage limits, retention, cleanup | `worker/src/{quota,retention,gc,prune,fold}.ts` | 32-34 |
+| storage pages (bar per account, profile, group), "Clean up now" | `worker/src/{prune,retention,retentionAdmin}.ts`, `ui/src/views/admin/{Storage,StorageBar}.tsx`, `cmd/foxsync/admin_backup.go` | 110 |
 | removing deleted profiles, start over with a new key | `worker/src/{purge,startover}.ts`, `ui/src/views/{RemoveDeleted,NewKey}.tsx` | 93 |
 | diagnostics (optional module) | `internal/diag`, `worker/src/diag`, `routes/diag.ts`, `ui/src/views/Diagnostics.tsx`, `views/admin/Diagnostics.tsx` | 101 |
 | health, Repair, how a computer stands | `internal/health`, `worker/src/health.ts`, `ui/src/health.ts`, `views/health.tsx` | 106 |

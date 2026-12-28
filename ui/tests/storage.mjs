@@ -111,9 +111,15 @@ await step("a short press cleans nothing; holding the button deletes the two old
   await desk.page.waitForTimeout(3400);
   await desk.page.mouse.up();
   await desk.page.getByText("Nothing to clean up").waitFor();
+  // these versions are minutes old: their room comes back a day later, and the page says so instead of "0 B freed"
+  await desk.page.getByText(/goes within a day/).first().waitFor();
   const said = execSync(`${CLI} admin backup cleanup Alice`, { encoding: "utf8" });
   must(said.startsWith("0 old version(s) can go"), said);
   await desk.shot("cleaned");
+  await desk.open(`accounts/${account}`, "storage-account");
+  const legend = await desk.page.getByTestId("storage-account").getByTestId("slegend").innerText();
+  must(legend.includes("Not used, goes within a day"), legend);
+  await desk.shot("cleaned-account");
 });
 await step("no errors on the pages", async () => must(errors.length === 0, errors.join("; ")));
 

@@ -377,7 +377,7 @@ export function AccountDetail({ id }: { id: string }) {
 
         <FoldCard
           id="storage"
-          title="Storage"
+          title="Storage limit"
           fact={
             <>
               {quotaBytes(a.used_bytes ?? 0)} of {quotaBytes(a.quota_bytes ?? a.quota_default_bytes ?? 20 * GIB)}
