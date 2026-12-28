@@ -46,3 +46,6 @@ func showWindow(ctx context.Context, st *state.State, fromLink string) error {
 		Open: func() error { return setupStart(platform.BackgroundExe(exe), "gui") },
 	})
 }
+
+// showSetup runs the window with actions of its own.
+func showSetup(w setup.Window, a setup.Actions) error { return setup.Show(w, a) }
