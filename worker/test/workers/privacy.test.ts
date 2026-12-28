@@ -77,6 +77,36 @@ describe("my data as a file", () => {
   });
 });
 
+describe("my data, of somebody who is an administrator", () => {
+  it("names nobody else: not whom they approved, invited or removed, and not in free text", async () => {
+    const [boss, approved, invited, removed] = ["boss", "approved", "invited", "removed"].map((p) => freshEmail(p));
+    const dev = await enrollDevice("Boss PC", boss!);
+    expect((await call("/app/api/admin/admins", { method: "POST", as: ADMIN, json: { email: boss } })).status).toBeLessThan(300);
+    // approves somebody, invites somebody, removes somebody's computer
+    await call("/app/api/signup", { method: "POST", as: approved! });
+    const ap = await jsonOf(await call(`/app/api/admin/signups/${encodeURIComponent(approved!)}/approve`, { method: "POST", as: boss!, json: { name: "Carol Other" } }));
+    expect(ap.account_id).toBeTruthy();
+    expect((await call("/app/api/admin/invites", { method: "POST", as: boss!, json: { people: [{ email: invited, name: "Dave Other" }], send_mail: false } })).status).toBe(200);
+    const theirs = await enrollDevice("Their PC", removed!);
+    expect((await call(`/app/api/admin/devices/${theirs.deviceId}`, { method: "DELETE", as: boss!, json: {} })).status).toBe(200);
+    const line = (actor: string, action: string, target: string | null, detail: string) =>
+      env.DB.prepare("INSERT INTO audit_log (id, at, actor_email, action, target, detail) VALUES (?1, ?2, ?3, ?4, ?5, ?6)").bind(crypto.randomUUID(), Date.now(), actor, action, target, detail).run();
+    await line(boss!, "access_list.remove", null, JSON.stringify({ addresses: [removed] }));
+    await line("device:" + boss, "signup.deny", removed!, "{}");
+    // another administrator, from the command line, does something to the boss's computer
+    await line("device:other-admin@example.org", "device.rename", dev.deviceId, JSON.stringify({ note: "for carol@example.org" }));
+    // free text an administrator or a mail server wrote
+    await env.DB.prepare("INSERT INTO hardware_blocks (id, device_id, account_id, key_id, reason, blocked_by, blocked_at) SELECT ?1, ?2, account_id, 'k', 'asked by Erin <erin@example.org>', ?3, 1 FROM devices WHERE id = ?2").bind(crypto.randomUUID(), dev.deviceId, ADMIN).run();
+    const text = await (await call("/app/api/export", { as: boss! })).text();
+    for (const s of [approved!, invited!, removed!, ap.account_id, theirs.deviceId, "Carol Other", "Dave Other", "other-admin", "carol@example.org", "erin@example.org"]) expect(text, s).not.toContain(s);
+    const data = JSON.parse(text);
+    expect(data.sign_ins[0].email).toBe(boss);
+    expect(data.hardware_blocks[0].reason).toBe("asked by Erin <(another address)>");
+    // that they did something stays, with what and when
+    expect(data.log.filter((l: { by?: string }) => l.by === "you").map((l: { action: string }) => l.action)).toEqual(expect.arrayContaining(["signup.approve", "invite.create", "access_list.remove", "signup.deny"]));
+  });
+});
+
 describe("sign-up requests of people who got no account", () => {
   it("are deleted after 90 days", async () => {
     const now = Date.now();

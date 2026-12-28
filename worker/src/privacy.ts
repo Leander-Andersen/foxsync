@@ -116,6 +116,8 @@ ${pairs(LOCAL)}
 // ---- a person's own data ----
 
 const MAX_ROWS = 20_000;
+/** Anything that reads as an email address. */
+const ADDRESS = /[^\s"'\\<>(),;:\[\]{}]+@(?:[^\s"'\\<>(),;:\[\]{}@.]+(?:\.[^\s"'\\<>(),;:\[\]{}@.]+)+|localhost)/g;
 
 /**
  * Everything the server holds about one account, as a readable file. Other people's addresses are left out; login
@@ -127,7 +129,11 @@ export async function exportData(env: Env, accountId: string): Promise<Response>
   const computers = "(SELECT id FROM devices WHERE account_id = ?1)";
   const profiles = "(SELECT id FROM profiles WHERE account_id = ?1)";
   const own = await all(`SELECT email FROM identities WHERE account_id = ?1`);
-  const mine = new Set(own.map((r) => r.email));
+  const mine = new Set(own.map((r) => r.email as string));
+  const mineLower = new Set([...mine].map((m) => m.toLowerCase()));
+  /** does a log line's detail name somebody else: an address, or an id (26 characters) that is not one's own? */
+  const othersIn = (detail: unknown) =>
+    typeof detail === "string" && ((detail.match(/[0-9A-HJKMNP-TV-Z]{26}/g) ?? []).some((id) => !ownThings.has(id)) || (detail.match(ADDRESS) ?? []).some((a) => !mineLower.has(a.toLowerCase())));
   const data: Record<string, unknown> = {
     account: await all("SELECT * FROM accounts WHERE id = ?1"),
     sign_ins: await all("SELECT email, sub, created_at, last_login_at FROM identities WHERE account_id = ?1"),
@@ -151,16 +157,24 @@ export async function exportData(env: Env, accountId: string): Promise<Response>
     backup_rules: await all("SELECT keep_last, keep_hourly, keep_daily, keep_weekly, keep_monthly, keep_yearly, updated_at FROM account_retention WHERE account_id = ?1"),
     backup_groups: await all(`SELECT g.name, m.profile_id FROM backup_group_profiles m JOIN backup_groups g ON g.id = m.group_id WHERE m.profile_id IN ${profiles}`),
   };
-  // the log: the person's own lines in full; what others did to the account without who they are or their notes
+  // the log. A line is written out in full only when the person did it to something of their own: what they did as an
+  // administrator concerns other people, and what others did concerns those others too.
   const log = await all(
     `SELECT at, actor_email, action, target, detail FROM audit_log
       WHERE actor_email IN ${mails} OR target = ?1 OR target IN ${mails} OR target IN ${computers} OR target IN ${profiles}
          OR actor_email IN (SELECT 'device:' || id FROM devices WHERE account_id = ?1)
+         OR actor_email IN (SELECT 'device:' || email FROM identities WHERE account_id = ?1)
       ORDER BY at`,
   );
-  data.log = log.map((l) =>
-    mine.has(l.actor_email) || String(l.actor_email).startsWith("device:") ? l : { at: l.at, action: l.action, by: "an administrator or the server" },
-  );
+  const ownThings = new Set<unknown>([accountId, ...mine]);
+  for (const r of await all("SELECT id FROM devices WHERE account_id = ?1")) ownThings.add(r.id);
+  for (const r of await all("SELECT id FROM profiles WHERE account_id = ?1")) ownThings.add(r.id);
+  const ownActors = new Set<unknown>([...mine, ...[...ownThings].map((t) => "device:" + String(t))]);
+  data.log = log.map((l) => {
+    const me = ownActors.has(l.actor_email);
+    if (me && (l.target === null || ownThings.has(l.target)) && !othersIn(l.detail)) return l;
+    return { at: l.at, action: l.action, by: me ? "you" : "an administrator or the server" };
+  });
   const diag = await diagDB(env);
   if (diag) {
     const d = async (sql: string) => (await diag.prepare(`${sql} LIMIT ${MAX_ROWS}`).bind(accountId).all()).results;
@@ -182,7 +196,9 @@ export async function exportData(env: Env, accountId: string): Promise<Response>
     cut_at: MAX_ROWS,
     ...data,
   };
-  return new Response(JSON.stringify(out, null, 2) + "\n", {
+  // one last pass over everything, free text included (a reason an administrator wrote, what a mail server answered)
+  const text = JSON.stringify(out, (_, v: unknown) => (typeof v === "string" ? v.replace(ADDRESS, (a) => (mineLower.has(a.toLowerCase()) ? a : "(another address)")) : v), 2);
+  return new Response(text + "\n", {
     headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="foxsync-my-data.json"', "cache-control": "no-store" },
   });
 }

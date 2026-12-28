@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { pic } from "./icons.mjs";
 import { launch } from "./launch.mjs";
 
 const E = process.env;
@@ -40,7 +41,7 @@ async function pictures(p, name) {
   for (const [suffix, scheme, width] of [["light", "light", 1280], ["dark", "dark", 1280], ["phone", "light", 390]]) {
     await p.emulateMedia({ colorScheme: scheme });
     await p.setViewportSize({ width, height: 800 });
-    await p.screenshot({ path: path.join(SHOTS, `${name}-${suffix}.png`), fullPage: true });
+    await pic(p, { path: path.join(SHOTS, `${name}-${suffix}.png`), fullPage: true });
   }
   await p.emulateMedia({ colorScheme: "light" });
   await p.setViewportSize({ width: 1280, height: 800 });

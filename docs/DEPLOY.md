@@ -82,10 +82,12 @@ the Worker decides what they may do.
    still has to approve. Do not add a Bypass policy to this application.
 3. Application 2 (so a wildcard or catch-all Access app cannot swallow the public paths), name
    `foxsync-public`, self-hosted, destinations on `foxsync.example.org` with paths `/install.sh`, `/install.ps1`, `/doctor.sh`, `/doctor.ps1`, `/policy`,
-   `/agent/*` and `/api/*`. Policy: action **Bypass**, include **Everyone**. These are reached by the
+   `/agent/*`, `/api/*` and `/privacy`. Policy: action **Bypass**, include **Everyone**. These are reached by the
    installer and by devices, which authenticate with bearer tokens (devices) or are public signed content.
-   The privacy notice is at `/privacy`, outside `/app/*`, so it needs no sign-in. Only if another Access application
-   covers the whole domain: add the path `/privacy` to application 2.
+   Add the path `/privacy` to application 2 as well: it is the privacy notice, which anybody must be able to read
+   before signing in. This step is needed whenever an Access application covers the whole domain, and does no harm
+   otherwise. After the deploy, open `https://foxsync.example.org/privacy` in a private window: the notice must show
+   without a login.
 4. Save. Open application 1 and copy two values:
    - the **team domain** (Zero Trust, Settings, Custom Pages shows `<team>.cloudflareaccess.com`)
    - the **Application Audience (AUD) tag** of application 1 only

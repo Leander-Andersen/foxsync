@@ -158,7 +158,7 @@ export const LOCAL: [string, string][] = [
 /** `REQUEST_LOGS` in wrangler.toml says what is really on ("full" goes with [observability] there). */
 export function requestLogText(setting: string | undefined): string {
   if (setting === "full")
-    return "Request logs are on for this server: Cloudflare records each request with time, address path, IP address, program and version, coarse location and the answer, for at most 7 days. Contents, login values and query strings are left out. These logs are not tied to the EU. Only whoever holds the operator's Cloudflare account can read them.";
+    return "Request logs are on for this server: Cloudflare records each request with time, address path, IP address, program and version, coarse location and the answer, for at most 7 days. Contents are not recorded and query strings are removed; Cloudflare says it also hides the values of cookie and sign-in headers. These logs are not tied to the EU. Only whoever holds the operator's Cloudflare account can read them.";
   if (setting === "off") return "Request logs are off for this server.";
   return "This server does not say whether it keeps request logs. Ask who is responsible for it.";
 }

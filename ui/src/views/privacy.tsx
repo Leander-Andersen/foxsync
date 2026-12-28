@@ -61,8 +61,10 @@ export function PrivacyCard() {
     });
   return (
     <section class="block" aria-label="Your data" data-testid="privacy-card">
+      <header>
+        <h3>Your data</h3>
+      </header>
       <div class="card pad">
-        <h2>Your data</h2>
         <p>
           <PrivacyLink>What this server stores about you, and your rights</PrivacyLink>
         </p>
