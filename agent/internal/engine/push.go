@@ -238,6 +238,9 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 			break
 		}
 	}
+	if isChromium(m) {
+		e.commitStore(m, st)
+	}
 	return results, nil
 }
 
@@ -583,6 +586,9 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 		man.SkipFile = func(rel string) bool { return snapshot.Unsynced(e.Pol, rel) }
 	}
 	e.carryHeld(m, l, man, baseM)
+	if l.Target == policy.Common && man.Fam == snapshot.FamChromium {
+		e.storeSet(m, st, man, baseM)
+	}
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)
 }

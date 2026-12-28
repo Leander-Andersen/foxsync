@@ -29,6 +29,17 @@ func (s *Server) manageRoutes(mux *http.ServeMux) {
 		}
 		return out, nil
 	})
+	type autoIn struct {
+		Path string `json:"path"`
+		On   bool   `json:"on"`
+	}
+	post(s, mux, "/local-api/profiles/store-auto", "profile-store-auto", func(ctx context.Context, e *engine.Engine, r *http.Request, in autoIn, p progress) (any, error) {
+		m := e.Cfg.Mapping(in.Path)
+		if m == nil {
+			return nil, bad("this profile is not synced")
+		}
+		return map[string]any{}, e.SetStoreAuto(*m, in.On)
+	})
 	type createIn struct {
 		Family string `json:"family"`
 		Name   string `json:"name"`

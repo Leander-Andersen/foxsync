@@ -1,0 +1,61 @@
+# 112. Extensions from a store install themselves
+
+Chrome-family profiles, Linux only (Windows uses the registry for this and stays off; macOS not measured). On by
+default, with a switch per profile. foxsync asks no question of its own and bypasses none of the browser's.
+
+## What travels
+
+Only ids, with their kind, as settings `foxsync.store.<id>` of the shared layer: encrypted like the rest, so the server
+sees none, and merged one by one. They are no setting of any browser and are never written into `Preferences`.
+Collected from `Preferences` `extensions.settings` (read only): installed by the person or by such a file, from the
+Chrome Web Store (`from_webstore`) or from Edge's own store (its update address); not what came with the browser, a
+policy or a folder. Of the themes only the one in use. Extension files and data are never read.
+
+## The list across computers
+
+A computer announces an id when it appears there and was not received from another one. It takes an id out of the list
+when the person removes it there (also one that was received but never announced). Nothing is removed anywhere else;
+the id is only no longer offered to computers that lack it. `state/store.go` keeps per linked profile what was there at
+the last successful push and what was received.
+
+A version of foxsync from before this drops the ids from the shared layer when it pushes; they come back only when the
+extension is installed again.
+
+## What is written
+
+`<browser data folder>/External Extensions/<id>.json` with the store's update address, only when no file of that name
+is there. foxsync never changes or removes one, also not on unlink or uninstall (the uninstall says that the
+extensions stay). Ids are checked (32 letters a to p) before they become a file name.
+
+Nothing is written, and the page and `foxsync extensions` list the item with its store link and the reason, when:
+
+- the browser has a second profile that does not sync the same synced profile (the file reaches all of them);
+- the browser is Opera or Opera GX;
+- it is a theme;
+- it is from Edge's store and the browser is not Edge;
+- the switch is off.
+
+A second profile added later: nothing new is written, the files stay, the page says that the browser gives them to all
+its profiles.
+
+A state is only claimed from what is in the profile: installed, waiting for the browser's next start, or to be
+installed by hand (also after a start that installed nothing).
+
+## Measured
+
+Chromium 156, Chrome 159, Edge 159, Brave 1.101, Vivaldi 8.3, Opera and Opera GX 142; the vendors' own packages.
+
+| | Chromium | Chrome | Edge | Brave | Vivaldi | Opera, GX |
+|---|---|---|---|---|---|---|
+| file installs a Web Store extension | yes | not reliably | yes | yes | yes | ignored |
+| enabled without a question | yes | when it did | yes | yes | yes | - |
+| also into a second profile | yes | when it did | yes | yes | yes | - |
+| removing the file removes it | yes | not measured | yes | yes | yes | - |
+| person removes it, file stays: it stays away | yes | not measured | yes | yes | yes | - |
+
+- Chrome installed in the first run of design 108 and in none of the later ones (headless and with a window, several
+  starts). Its log shows the update request being made and no error. Unexplained, hence the fallback.
+- A theme that arrives this way becomes the one in use and the browser then treats the earlier one as removed
+  (Chromium, with a window). So themes are listed only.
+- Edge installs an id of its own store when the file names Edge's address.
+- The removal by the person was made with a real window and the browser's own dialog.

@@ -32,12 +32,11 @@ Passwords, cookies, sign-ins, extension data and extension files are out for goo
 
 ## Store installs
 
-A file `External Extensions/<id>.json` in the browser's data folder with the store's update address made Chromium,
-Chrome, Edge, Brave and Vivaldi download and install both a theme and an extension from the Chrome Web Store at the
-next start; the theme became the active one. Opera and Opera GX ignored it (they do not take Chrome themes: the
-"Extension type is not supported" the owner saw). The ids are in `Preferences` `extensions.settings.<id>` with
-`from_webstore`, covered by a MAC, so read only. Not measured: Windows (uses the registry for this) and macOS; what
-happens to the extension when the file is removed again.
+Built as design 112, which has the measurements. In short, correcting the first run of this investigation: the file
+`External Extensions/<id>.json` installs into **every** profile of the browser, a theme installed that way replaces the
+one in use, removing the file removes the extension, and Chrome installed reliably in none of the later runs. Opera and
+Opera GX ignore the file. The ids are in `Preferences` `extensions.settings.<id>`, covered by a MAC, so read only. Not
+measured: Windows (the registry is used there) and macOS.
 
 ## a) Vivaldi
 

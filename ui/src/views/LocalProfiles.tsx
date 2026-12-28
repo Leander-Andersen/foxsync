@@ -69,6 +69,7 @@ export function LocalProfiles() {
                           {p.default && <Pill level="neutral">Default</Pill>}
                           <Path path={p.path} />
                           {p.no_delete && <div class="small muted nodelete" data-testid="no-delete">{p.no_delete}</div>}
+                          {p.store && p.store.items.length > 0 && <StoreList p={p} onDone={lp.reload} />}
                         </td>
                         <td data-label="State">
                           <LocalStatePills p={p} />
@@ -127,6 +128,47 @@ export function LocalProfiles() {
       {unlinking && <UnlinkDialog path={unlinking.path} name={unlinking.name} logical={unlinking.logical_name ?? ""} onClose={() => setUnlinking(null)} onDone={lp.reload} />}
       {deleting && <DeleteLocalDialog lp={deleting} onClose={() => setDeleting(null)} onDone={lp.reload} />}
     </>
+  );
+}
+
+const STORE_STATE = { installed: "Installed", waiting: "Waiting for the browser's next start", "by-hand": "Install by hand" };
+
+// StoreList: what the synced profile has from a browser's store, and the switch for installing it by itself. It sits
+// above the row's stretched link so that it can be used on its own.
+function StoreList({ p, onDone }: { p: LocalProfile; onDone: () => void }) {
+  const st = p.store!;
+  const open = st.items.filter((i) => i.state !== "installed").length;
+  const set = async (on: boolean) => {
+    try {
+      await local().setStoreAuto(p.path, on);
+    } catch (e) {
+      toast(String(e), true);
+    }
+    onDone();
+  };
+  return (
+    <details class="storelist small" data-testid="store-list">
+      <summary>
+        Extensions from the store: {st.items.length}
+        {open > 0 && `, ${open} not installed here`}
+      </summary>
+      <label class="row">
+        <input type="checkbox" checked={st.auto} onChange={(e) => void set((e.target as HTMLInputElement).checked)} />
+        <span>Install them by themselves</span>
+      </label>
+      {st.note && <p class="muted">{st.note}</p>}
+      <ul>
+        {st.items.map((i) => (
+          <li key={i.id}>
+            <span class="storestate">{STORE_STATE[i.state]}</span>{" "}
+            <a href={i.link} target="_blank" rel="noreferrer">
+              {i.kind === "theme" ? "Theme" : "Extension"} <code>{i.id}</code>
+            </a>
+            {i.why && <div class="muted">{i.why}</div>}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

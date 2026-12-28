@@ -103,6 +103,9 @@ usage: foxsync <command> [flags]
                                       came down; without a profile every linked profile is synced.
                                       --all-computers: then also ask your other computers to sync now
   inspect <profile> [--snapshot id]   list what a snapshot contains (paths, pref names, no values)
+  extensions [<local-profile>] [--auto on|off]
+                                      extensions from a browser's store in Chrome-family profiles: which are
+                                      installed here, and whether they install themselves
   profile create --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge|opera|operagx --name <name> [--root <dir>]
                                       a new, empty browser profile (registered in profiles.ini)
   profile copy <synced-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge|opera|operagx --name <name> [--root <dir>]
@@ -685,6 +688,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			}
 		}
 		return e.Inspect(ctx, ms, *snap)
+	case "extensions":
+		return cmdExtensions(e, rest, out)
 	case "profile":
 		return cmdProfile(ctx, e, rest, in, out)
 	case "trash":
@@ -1429,7 +1434,7 @@ func printUnreadable(out io.Writer, home string, extra []discover.Root) {
 // printNotYet says what a Chrome-family profile does not take along yet.
 func printNotYet(out io.Writer, browser string) {
 	if discover.IsChromium(browser) {
-		fmt.Fprintln(out, "  not synced yet for Chrome-family browsers: extensions, passwords, sign-ins (cookies) and open tabs")
+		fmt.Fprintln(out, "  not synced yet for Chrome-family browsers: passwords, sign-ins (cookies), open tabs and the data of extensions")
 	}
 }
 
@@ -2011,6 +2016,54 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 	}
 	fmt.Fprintf(out, "settings last read from server:  %s\n", note)
 	fmt.Fprintln(out, "(a daemon started with --interval/--push-every/--poll-every uses those flags instead)")
+	return nil
+}
+
+// cmdExtensions: the extensions from a browser's store of the linked Chrome-family profiles, and the switch for
+// installing them by itself (design 112).
+func cmdExtensions(e *engine.Engine, args []string, out io.Writer) error {
+	const usage = "usage: foxsync extensions [<local-profile>] [--auto on|off]"
+	fs := flag.NewFlagSet("extensions", flag.ContinueOnError)
+	auto := fs.String("auto", "", "on or off: install them by themselves")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 || (*auto != "" && (*auto != "on" && *auto != "off" || len(pos) != 1)) {
+		return usageErr(usage)
+	}
+	ms := e.Cfg.Mappings
+	if len(pos) == 1 {
+		if ms, err = e.Mappings(pos[0]); err != nil {
+			return err
+		}
+	}
+	for _, m := range ms {
+		if *auto != "" {
+			if err := e.SetStoreAuto(m, *auto == "on"); err != nil {
+				return err
+			}
+		}
+		st := e.StoreStatusOf(m)
+		if st == nil {
+			continue
+		}
+		sw := "on"
+		if !st.Auto {
+			sw = "off"
+		}
+		fmt.Fprintf(out, "%s (%s), installing by itself: %s\n", m.LogicalName, m.Path, sw)
+		if st.Note != "" {
+			fmt.Fprintln(out, " ", st.Note)
+		}
+		for _, it := range st.Items {
+			state := map[string]string{engine.StoreInstalled: "installed", engine.StoreWaiting: "waiting for the browser's next start", engine.StoreByHand: "to be installed by hand"}[it.State]
+			fmt.Fprintf(out, "  %s: %s  %s\n", state, it.Link, it.Why)
+		}
+		if len(st.Items) == 0 {
+			fmt.Fprintln(out, "  no extensions from a store in this synced profile")
+		}
+	}
 	return nil
 }
 

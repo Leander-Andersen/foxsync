@@ -317,6 +317,19 @@ export interface SetupItemResult {
   code?: string;
   detail?: string;
 }
+export interface StoreItem {
+  id: string;
+  kind: "extension" | "theme" | "edge";
+  state: "installed" | "waiting" | "by-hand";
+  link: string;
+  why?: string;
+}
+export interface StoreStatus {
+  auto: boolean;
+  note?: string;
+  items: StoreItem[];
+}
+
 export interface LocalProfile {
   family: Family;
   root: string;
@@ -332,6 +345,8 @@ export interface LocalProfile {
   unregistered?: boolean;
   /** why foxsync offers no Delete for it (Chrome family) */
   no_delete?: string;
+  /** extensions from a browser's store (linked Chrome-family profiles on Linux) */
+  store?: StoreStatus;
   /** listed in profiles.ini only, while the browser has a Profile Groups store: its profile switcher does not show it */
   not_in_switcher?: boolean;
   in_use: boolean;

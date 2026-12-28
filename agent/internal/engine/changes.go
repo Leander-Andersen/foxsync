@@ -43,7 +43,11 @@ func changes(was, is *snapshot.Manifest) (names []string, self bool) {
 		a, ok1 := was.Prefs[k]
 		b, ok2 := is.Prefs[k]
 		if ok1 != ok2 || !same(a, b) {
-			add(k, false)
+			if isStorePref(k) {
+				add("the list of extensions from the store", false)
+			} else {
+				add(k, false)
+			}
 		}
 	}
 	for _, rel := range union(was.Files, is.Files) {

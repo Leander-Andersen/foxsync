@@ -260,6 +260,7 @@ export interface LocalBackend extends Backend {
   unreadableBrowsers(): Promise<{ browser: string; why: string }[]>;
   createProfile(family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
   copyProfile(logicalId: string, family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
+  setStoreAuto(path: string, on: boolean): Promise<unknown>;
   deleteProfile(path: string, confirm: string, onProgress?: (j: JobState) => void, alsoServer?: boolean): Promise<DeleteProfileResult>;
   /** end this computer's own pause (CLI: foxsync resume) */
   resume(): Promise<void>;
@@ -426,6 +427,7 @@ export function makeLocal(): LocalBackend {
     },
     profileRoots: () => g<Record<Family, string[]>>("profile-roots"),
     unreadableBrowsers: () => g<{ browser: string; why: string }[]>("unreadable-browsers"),
+    setStoreAuto: (path, on) => job<Record<string, never>>("profiles/store-auto", { path, on }),
     createProfile: (family, name, root, onProgress) => job<NewProfileResult>("profiles/create", { family, name, root: root ?? "" }, onProgress),
     copyProfile: (logicalId, family, name, root, onProgress) => job<NewProfileResult>("profiles/copy", { logical_id: logicalId, family, name, root: root ?? "" }, onProgress),
     deleteProfile: (path, confirm, onProgress, alsoServer) => job<DeleteProfileResult>("profiles/delete", { path, confirm, also_server: !!alsoServer }, onProgress),
