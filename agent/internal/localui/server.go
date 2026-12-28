@@ -32,6 +32,8 @@ type Options struct {
 	Idle    time.Duration // exit after this long without a request (0 = 60 min)
 	Version string
 	Commit  string
+	// Exe is the path this program was started from, for the health check ("" = the running executable).
+	Exe string
 	// Update checks the signed release on the server (nil = not available). The result is cached by the server.
 	Update func(ctx context.Context) (map[string]any, error)
 	// Install runs what `foxsync update` runs (nil = not available); it writes the same lines to out.

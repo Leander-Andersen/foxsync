@@ -10,6 +10,7 @@ import type {
   RecoveryKeyInfo,
   LayerContent,
   LocalMapping,
+  LocalHealth,
   LocalProfile,
   LocalStatus,
   SetupItem,
@@ -276,6 +277,8 @@ export interface LocalBackend extends Backend {
   connectInstall(server: string, onProgress?: (j: JobState) => void): Promise<void>;
   /** same as `foxsync install-service`: installs the automatic background service and starts it */
   enableBackgroundSync(): Promise<void>;
+  health(): Promise<LocalHealth>;
+  repair(onProgress?: (j: JobState) => void): Promise<LocalHealth>;
   setupRemoteProfiles(): Promise<{ id: string; name: string; family?: string; browser?: string }[]>;
   setupSync(items: SetupItem[], onProgress?: (j: JobState) => void): Promise<{ items: SetupItemResult[] }>;
   /** the agent-side "Add to browser" queue (survives a page reload; CLI: foxsync variant create) */
@@ -366,7 +369,7 @@ export function makeLocal(): LocalBackend {
     async overview() {
       // /keys refreshes the keyring from the server first, so a key shared a moment ago shows up at once
       const [r, k, st] = await Promise.all([g<{ remote: Overview; local?: LocalMapping[] | null; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null), g<LocalStatus>("status").catch(() => null)]);
-      return { ...r.remote, paused: !!st?.paused, account_paused: !!st?.account_paused, notices: st?.notices ?? [], enrollments: [], local: r.local ?? [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
+      return { ...r.remote, paused: !!st?.paused, account_paused: !!st?.account_paused, device_id: st?.device_id, notices: st?.notices ?? [], enrollments: [], local: r.local ?? [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
     },
     settings: () => g<SyncSettings>("settings"),
     setSettings: (patch) => {
@@ -401,6 +404,8 @@ export function makeLocal(): LocalBackend {
     update: () => g<UpdateInfo>("update"),
     setDeviceAutoUpdate: (mode) => job<SyncSettings>("settings/device-auto-update", { mode }),
     setTrashDays: (days) => job<SyncSettings>("settings/trash-days", { days }),
+    health: () => g<LocalHealth>("health"),
+    repair: (onProgress) => job<LocalHealth>("repair", {}, onProgress),
     async installUpdate() {
       return (await job<{ output: string[] }>("update/install", {})).output;
     },

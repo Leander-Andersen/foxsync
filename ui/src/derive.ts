@@ -1,4 +1,5 @@
 import type { DeviceInfo, Enrollment, Overview, ProfileInfo, VariantInfo } from "./types";
+import { computerState } from "./health.ts";
 
 const familyName = (f: string) => ({ firefox: "Firefox", waterfox: "Waterfox", chromium: "Chromium", chrome: "Chrome", brave: "Brave", vivaldi: "Vivaldi", edge: "Edge", opera: "Opera", operagx: "Opera GX" } as Record<string, string>)[f] ?? f;
 
@@ -218,12 +219,19 @@ export function cardStates(rows: VRow[], p: ProfileInfo, ctx: CardContext = {}):
     const days = Math.min(...away);
     warn.push({ level: "warn", label: `No computer seen for ${days} days`, tip: "Nothing of this profile is being synced." });
   }
+  // what the computers say about themselves (health.ts): who needs attention is named; a profile whose computers are
+  // none of them known to work is never green
+  const states = [...new Map(rows.map((r) => [r.device.id, r.device])).values()].map((d) => ({ d, s: computerState(d, ctx.now) }));
+  for (const { d, s } of states)
+    if (s.problems.some((x) => x.code !== "profile_conflict")) warn.push({ level: "warn", label: `${d.name} needs attention`, tip: s.problems.map((x) => x.text).join(" ") });
+  const unsure = states.length > 0 && states.every(({ s }) => s.kind !== "server") && !states.some(({ s }) => s.kind === "ok");
   const h = health(rows, p);
   // conflicts and the wrong browser are counted above
   if (h.level === "warn" && !ctx.unlinked) warn.push(h);
   const late = h.level === "warn" || ctx.unlinked ? null : waiting(rows);
   const out = [...bad, ...warn, ...(late ? [late] : [])];
-  return out.length ? out : [UP_TO_DATE];
+  if (out.length) return out;
+  return [unsure ? { level: "info", label: "Up to date at last contact", tip: "No computer of this profile has been heard from lately and said that it works." } : UP_TO_DATE];
 }
 
 /** The one worst state over all computers of a profile. */
@@ -274,6 +282,14 @@ export function problems(ov: Overview, awaitingKeyIds?: Set<string>, now = Date.
       href: `#/conflicts`,
       action: "Review",
     });
+  for (const d of liveDevices(ov)) {
+    // this computer's own state is the health line of the local app
+    if (ov.local && d.id === ov.device_id) continue;
+    const s = computerState(d, ov.now ?? now);
+    const wrong = s.problems.filter((x) => x.code !== "profile_conflict" && x.code !== "no_key");
+    if (wrong.length)
+      out.push({ id: `h:${d.id}`, level: wrong.some((x) => x.broken) ? "bad" : "warn", title: `${d.name} needs attention`, detail: `${wrong[0]!.text} ${wrong[0]!.fix}`, href: `#/devices/${encodeURIComponent(d.id)}`, action: "Open it" });
+  }
   for (const d of liveDevices(ov)) {
     const miss = missingKeys(ov, d);
     if (miss.length > 0 && (!awaitingKeyIds || awaitingKeyIds.has(d.id) || awaitingKeyIds.size === 0)) {

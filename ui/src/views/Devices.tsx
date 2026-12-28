@@ -1,3 +1,4 @@
+import { Fragment } from "preact";
 import { useState } from "preact/hooks";
 import { STALE_DAYS, awaitingCode, liveDevices, maybeOnlyKey, missingKeys } from "../derive";
 import { fingerprintMatches } from "../fingerprint";
@@ -9,6 +10,8 @@ import type { AwaitingDevice, DeviceInfo, Overview, ShareResult } from "../types
 import { clock } from "../format";
 import { Banner, ConfirmDialog, ErrorBox, IconChevron, PageHead, Pill, RefreshBar, Time } from "../ui";
 import { GettingStarted } from "./GettingStarted";
+import { ComputerPill, ComputerProblems } from "./health";
+import { computerState } from "../health";
 import { InstallCommands } from "./Install";
 
 export function Devices() {
@@ -197,7 +200,8 @@ export function Devices() {
                 {live.map((d) => {
                   const stale = !!d.last_seen_at && now - d.last_seen_at > STALE_DAYS * 86_400_000;
                   return (
-                    <tr key={d.id} class="clickable" data-testid="device-row">
+                    <Fragment key={d.id}>
+                    <tr class="clickable" data-testid="device-row">
                       <td data-label="Computer">
                         <a class="stretch" href={`#/devices/${encodeURIComponent(d.id)}`} title="Show this computer">
                           <strong>{d.name}</strong>
@@ -235,7 +239,8 @@ export function Devices() {
                       <td data-label="Profiles">{d.variants.length}</td>
                       <td data-label="State">
                         <div class="row" style="gap:var(--s2)">
-                          {stale ? (
+                          <ComputerPill d={d} now={now} />
+                          {computerState(d, now).kind !== "server" ? null : stale ? (
                             <Pill level="warn" title={`This computer has not contacted the server for more than ${STALE_DAYS} days. If it is gone for good, remove it.`}>
                               Not seen for {STALE_DAYS}+ days
                             </Pill>
@@ -268,6 +273,14 @@ export function Devices() {
                         <IconChevron class="chev" />
                       </td>
                     </tr>
+                    {computerState(d, now).problems.length > 0 && (
+                      <tr class="cont why">
+                        <td colSpan={8}>
+                          <ComputerProblems d={d} now={now} />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   );
                 })}
               </tbody>

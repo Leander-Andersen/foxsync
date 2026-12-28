@@ -1,3 +1,4 @@
+import { ComputerProblems } from "../health";
 import { useState } from "preact/hooks";
 import { familyName, plural } from "../../format";
 import { remote, useAsync } from "../../store";
@@ -71,6 +72,7 @@ export function DeviceDetail({ id }: { id: string }) {
       )}
       <section class="block" aria-label="Details">
         <div class="card pad">
+          {!d.revoked_at && <ComputerProblems d={d} now={Date.now()} />}
           <dl class="kv">
             <dt>Person</dt>
             <dd>

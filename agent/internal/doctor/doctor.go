@@ -255,6 +255,7 @@ func (r *run) checkAll(ctx context.Context, o Options) {
 		cfg0 = nil
 	}
 	r.guarded(GInstall, func() { r.checkInstall(cfg0) })
+	r.guarded(GInstall, func() { r.checkHealth() })
 	var s *session
 	var cfg *state.Config
 	r.guarded(GServer, func() { s, cfg = r.checkServer(ctx) })

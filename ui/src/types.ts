@@ -73,6 +73,24 @@ export interface DeviceInfo {
   proven_key_ids?: string[];
   has_wrapped_key: boolean;
   variants: VariantInfo[];
+  /** what it said about its own state (null: it cannot say; absent: an older server) */
+  health?: ComputerHealth | null;
+}
+export interface ComputerHealth {
+  at: number;
+  codes: { code: string; since: number; why?: string }[];
+}
+export interface LocalProblem {
+  code: string;
+  level: "ok" | "attention" | "broken";
+  since?: number;
+  text: string;
+  fix: string;
+  action?: "repair" | "retry_update" | "retry_sync";
+}
+export interface LocalHealth {
+  level: "ok" | "attention" | "broken";
+  problems: LocalProblem[];
 }
 export interface Enrollment {
   user_code: string;
@@ -161,6 +179,8 @@ export interface Overview {
   profiles: ProfileInfo[];
   devices: DeviceInfo[];
   enrollments: Enrollment[];
+  /** local mode only: this computer */
+  device_id?: string;
   /** local mode only: the linked profiles of this computer */
   local?: LocalMapping[];
   /** local mode only: this computer is paused; the account pause as this computer last heard of it */

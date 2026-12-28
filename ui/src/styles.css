@@ -205,6 +205,8 @@ label.field > .input { margin-top: var(--s1); font-weight: 400; }
 .hint { display: block; color: var(--muted); font-weight: 400; font-size: var(--fs-sm); margin-top: var(--s1); }
 .row { display: flex; gap: var(--s2) var(--s3); align-items: center; flex-wrap: wrap; }
 .stack > * + * { margin-top: var(--s3); }
+.install { margin-bottom: var(--s4); }
+table.t tr.why ul { margin: 0; }
 /* two equal answers, one of them chosen or none (diagnostics) */
 .answers { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); max-width: 420px; }
 .answers .btn { justify-content: center; text-align: center; }
@@ -512,6 +514,7 @@ table.t.rows td { vertical-align: middle; }
   table.t.stackable tr.clickable { padding-right: 34px; }
   table.t.stackable td.chev-cell { position: absolute; right: 10px; top: 12px; width: auto; padding: 0; }
   table.t.stackable td.act-cell { padding-top: 6px; }
+  table.t.stackable tr.why { border-top: 0; padding-top: 0; }
 }
 @media (hover: none) { .clickable { -webkit-tap-highlight-color: transparent; } }
 

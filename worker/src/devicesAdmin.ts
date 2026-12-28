@@ -4,6 +4,7 @@
 import { asAdmin } from "./admins";
 import { revokeStmts, type Actor } from "./auth";
 import { forgetDevice } from "./diag/store";
+import { healthOf } from "./health";
 import {
   MATCHES,
   blockable,
@@ -47,6 +48,9 @@ interface DeviceRow {
   matches: number;
   known: number;
   hardware_state: string | null;
+  health: string | null;
+  health_at: number | null;
+  health_version: string | null;
 }
 
 const BLOCKED = "EXISTS (SELECT 1 FROM hardware_blocks b WHERE b.device_id = d.id)";
@@ -57,7 +61,8 @@ const columns = (key: string) =>
   `d.id AS id, d.name AS name, d.account_id AS account_id, a.name AS account_name,
    (SELECT json_group_array(email) FROM identities i WHERE i.account_id = d.account_id) AS emails,
    d.agent_version AS agent_version, d.last_seen_at AS last_seen_at, d.created_at AS created_at, d.revoked_at AS revoked_at,
-   ${BLOCKED} AS blocked, ${MATCHES(key)} AS matches, ${known(key)} AS known, d.hardware_state AS hardware_state`;
+   ${BLOCKED} AS blocked, ${MATCHES(key)} AS matches, ${known(key)} AS known, d.hardware_state AS hardware_state,
+   d.health AS health, d.health_at AS health_at, d.health_version AS health_version`;
 const FROM = "FROM devices d LEFT JOIN accounts a ON a.id = d.account_id";
 /** A connected computer that has the hardware of a blocked one. */
 const INSIDE = (key: string) => `d.revoked_at IS NULL AND NOT ${BLOCKED} AND ${MATCHES(key)}`;
@@ -80,6 +85,7 @@ function shape(r: DeviceRow) {
     created_at: r.created_at,
     revoked_at: r.revoked_at,
     blocked: r.blocked === 1,
+    health: healthOf(r),
     hardware: r.known === 1 ? "known" : r.hardware_state === "virtual" ? "virtual" : "none",
   };
 }

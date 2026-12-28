@@ -41,6 +41,15 @@ of the file's rows to the server first, which answers and stores nothing.
 
 foxsync is built to keep its data at rest in the EU (DESIGN section 1; the database and file storage are created with the EU jurisdiction).
 
+## How your computers are doing
+
+So that the website can tell you when foxsync on a computer does not work, each computer reports to your server what its
+own check found: codes from a fixed list (for example "a program file is missing", "background sync is not running",
+"the last update failed" with a reason code) and since when. No text, file names, paths, addresses or profile names. It is
+sent only when something changed, at most every few minutes, and the server keeps the latest report only.
+You and your administrator see it. This is part of running the service, so it does not depend on
+your diagnostics choice.
+
 ## Server logs
 
 A server with logging on (the `observability` block in `worker/wrangler.toml`; on in this repository) has Cloudflare

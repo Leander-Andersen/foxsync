@@ -308,10 +308,18 @@ function Unreachable({ error, status, stale }: { error: Error; status: LocalStat
   }, [stale]);
   return (
     <div style="margin-bottom:12px" data-testid="unreachable">
-      <Banner level={stale ? "warn" : "bad"} title={away ? "The foxsync server cannot be reached." : stale ? "Showing the last data we had" : "Could not load the overview"}>
+      <Banner level={stale ? "warn" : "bad"} title={away || (!isLocal() && stale) ? "The foxsync server cannot be reached." : stale ? "Showing the last data we had" : "Could not load the overview"}>
         {away ? (
           <>
             Check your internet connection. Your browsers keep working, and foxsync goes on by itself when the connection is back.{stale && " What you see below is from before."}
+            <details class="small">
+              <summary>Details</summary>
+              <span class="wrapany">{error.message}</span>
+            </details>
+          </>
+        ) : !isLocal() && stale ? (
+          <>
+            What you see below is from before and may no longer be true. This page tries again by itself.
             <details class="small">
               <summary>Details</summary>
               <span class="wrapany">{error.message}</span>

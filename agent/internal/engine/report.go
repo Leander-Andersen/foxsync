@@ -88,6 +88,7 @@ func (e *Engine) BuildVariantReports(ctx context.Context) []api.VariantReport {
 			}
 		}
 		r.Conflicts = e.conflictCount(ctx, m, heads)
+		_ = e.St.UpdateCopyHealth(m.Key(), func(c *state.CopyHealth) { c.Conflicts = r.Conflicts }) // for the health check
 		if g, ok := guards[m.Path]; ok {
 			r.Guard = &api.GuardState{Flagged: true, OpenedBy: g.Seen, Restored: g.Restored}
 		}

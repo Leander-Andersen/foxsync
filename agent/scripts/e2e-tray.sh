@@ -26,6 +26,7 @@ trap cleanup EXIT
 echo "##### an enrolled device with one linked profile"
 mkprofile $HOMEA .mozilla/firefox abc123.default-release
 export FOXSYNC_HOME=$HOMEA
+$FS install-service --method autostart >/dev/null   # without it the tray rightly says it does not start at sign-in (section 106)
 enroll_with_approval $HOMEA machine-T > $SCR/enroll.out 2>&1 || { cat $SCR/enroll.out; exit 1; }
 $FS link default-release --new "Tray profile" >/dev/null && $FS push >/dev/null || { echo "link/push failed"; exit 1; }
 FOXSYNC_HOME=$HOMEA FOXSYNC_TEST_AWAIT_MS=500 $FS daemon --tick 1s > $SCR/daemon.log 2>&1 & DPID=$!; PIDS="$PIDS $DPID"

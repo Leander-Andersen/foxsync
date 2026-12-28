@@ -6,6 +6,8 @@ import { Chip, Empty, IconChevron, PageHead, Pill, RefreshBar, Time } from "../u
 import { KeyId } from "./Account";
 import { RenameDialog, RevokeDialog, WaitingCode } from "./Devices";
 import { VariantState } from "./Overview";
+import { ComputerPill, ComputerProblems } from "./health";
+import { computerState } from "../health";
 
 /** One computer of the account: when it was last seen and synced, its keys, and the profiles it reports. */
 export function Device({ id }: { id: string }) {
@@ -43,7 +45,7 @@ export function Device({ id }: { id: string }) {
           </>
         }
       >
-        {d.blocked ? <Pill level="bad">Blocked by an administrator</Pill> : d.revoked_at ? <Pill level="neutral">Removed</Pill> : stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <span class="muted small">Active</span>}
+        {d.blocked ? <Pill level="bad">Blocked by an administrator</Pill> : d.revoked_at ? <Pill level="neutral">Removed</Pill> : computerState(d, ov.now).kind !== "server" ? <ComputerPill d={d} now={ov.now} /> : stale ? <Pill level="warn">Not seen for {STALE_DAYS}+ days</Pill> : <span class="muted small">Active</span>}
         <RefreshBar onRefresh={() => refresh()} loading={loading} updatedAt={updatedAt} />
         {d.id === st.data?.device_id && <Pill level="info">This computer</Pill>}
         {!d.revoked_at && (
@@ -60,6 +62,7 @@ export function Device({ id }: { id: string }) {
       <section class="block" aria-label="Details">
         <div class="card pad">
           <WaitingCode d={d} codes={keys.data?.codes} self={d.id === st.data?.device_id} />
+          {!d.revoked_at && <ComputerProblems d={d} now={ov.now} />}
           <dl class="kv">
             <dt>Added</dt>
             <dd>
