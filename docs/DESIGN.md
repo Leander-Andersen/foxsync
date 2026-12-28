@@ -115,3 +115,4 @@ free number, its own file and a line here.
 - 106: [Health: what a computer says about its own state](design/106-health.md)
 - 107: [A release for Linux only](design/107-linux-only-releases.md)
 - 108: [Chromium family: what syncs](design/108-chromium-what-syncs.md)
+- 110: [Storage pages and clean-up per account and profile](design/110-storage-pages.md)

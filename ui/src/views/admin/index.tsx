@@ -1,3 +1,4 @@
+import { ProfileStoragePage } from "./Storage";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Empty } from "../../ui";
 import { UpdateControl } from "../UpdateControl";
@@ -88,7 +89,7 @@ export function Admin({ parts }: { parts: string[] }) {
       {/* the deletions belong to Accounts */}
       <AdminNav page={page === "deletions" ? "accounts" : page} />
       <div class="admin-page">
-        <View page={page} id={parts[2]} />
+        <View page={page} id={parts[2]} sub={parts[3]} />
       </div>
     </div>
   );
@@ -145,12 +146,12 @@ function AdminNav({ page }: { page: string }) {
   );
 }
 
-function View({ page, id }: { page: string; id: string | undefined }) {
+function View({ page, id, sub }: { page: string; id: string | undefined; sub: string | undefined }) {
   switch (page) {
     case "installers":
       return <Installers />;
     case "accounts":
-      return id ? <AccountDetail id={id} /> : <Accounts />;
+      return id && sub ? <ProfileStoragePage account={id} profile={sub} /> : id ? <AccountDetail id={id} /> : <Accounts />;
     case "diagnostics":
       return <DiagAdmin />;
     case "deletions":

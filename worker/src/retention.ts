@@ -223,69 +223,19 @@ export function planAccount(snaps: ModelSnap[], events: ModelEvent[], rules: Rul
   for (const m of manifestIdx.values()) maxRank[m] = -1;
   const inHead = new Uint8Array(sizes.length);
 
-  // 4. walk the forest (iteratively: chains are thousands deep)
-  const isRoot = (s: ModelSnap) => s.ref_base === 1 || !s.ref_parent || !byId.has(s.ref_parent);
-  const children = new Map<string, string[]>();
-  const roots: string[] = [];
-  for (const s of snaps) {
-    if (isRoot(s)) roots.push(s.id);
-    else {
-      const c = children.get(s.ref_parent!);
-      if (c) c.push(s.id);
-      else children.set(s.ref_parent!, [s.id]);
-    }
-  }
-  const present = new Set<number>();
-  // undo entries: b*2 = delete b on exit, b*2+1 = add b back on exit
-  type Frame = { undo: number[]; kids: string[]; next: number };
-  const enter = (id: string): Frame => {
-    const undo: number[] = [];
-    const s = byId.get(id)!;
-    if (isRoot(s)) {
-      // a base: its births are the whole set
-      for (const b of present) undo.push(b * 2 + 1);
-      present.clear();
-    }
-    for (const v of evOf.get(id) ?? []) {
-      const b = v >> 1;
-      if ((v & 1) === 0) {
-        if (!present.has(b)) {
-          present.add(b);
-          undo.push(b * 2);
-        }
-      } else if (present.delete(b)) undo.push(b * 2 + 1);
-    }
+  // 4. walk the forest
+  walkForest(snaps, byId, evOf, (s, present) => {
+    const id = s.id;
     const r = removed.has(id) ? -1 : (rank.get(id) ?? BIG);
-    if (r >= 0 || s.head) {
-      const m = manifestIdx.get(id)!;
-      if (r > maxRank[m]!) maxRank[m] = r;
-      if (s.head) inHead[m] = 1;
-      for (const b of present) {
-        if (r > maxRank[b]!) maxRank[b] = r;
-        if (s.head) inHead[b] = 1;
-      }
+    if (r < 0 && !s.head) return;
+    const m = manifestIdx.get(id)!;
+    if (r > maxRank[m]!) maxRank[m] = r;
+    if (s.head) inHead[m] = 1;
+    for (const b of present) {
+      if (r > maxRank[b]!) maxRank[b] = r;
+      if (s.head) inHead[b] = 1;
     }
-    return { undo, kids: children.get(id) ?? [], next: 0 };
-  };
-  const leave = (f: Frame) => {
-    for (let i = f.undo.length - 1; i >= 0; i--) {
-      const v = f.undo[i]!;
-      if ((v & 1) === 0) present.delete(v >> 1);
-      else present.add(v >> 1);
-    }
-  };
-  for (const root of roots) {
-    present.clear();
-    const stack: Frame[] = [enter(root)];
-    while (stack.length) {
-      const f = stack[stack.length - 1]!;
-      if (f.next < f.kids.length) stack.push(enter(f.kids[f.next++]!));
-      else {
-        leave(f);
-        stack.pop();
-      }
-    }
-  }
+  });
 
   // 5. bytes: freed by the rules, then the prefix sums for the limit step
   let freedByRetention = 0;
@@ -324,6 +274,126 @@ export function planAccount(snaps: ModelSnap[], events: ModelEvent[], rules: Rul
     snapshotsBefore: snaps.length,
     snapshotsAfter: snaps.length - retentionRemove.length - k,
   };
+}
+
+/**
+ * Visit every snapshot with the blobs (as indexes) it references: its ref_parent chain's births less the deaths.
+ * `evOf`: snapshot -> flat [blobIdx * 2 + dead]. Iterative: chains are thousands deep.
+ */
+export function walkForest(snaps: ModelSnap[], byId: Map<string, ModelSnap>, evOf: Map<string, number[]>, visit: (s: ModelSnap, present: ReadonlySet<number>) => void): void {
+  const isRoot = (s: ModelSnap) => s.ref_base === 1 || !s.ref_parent || !byId.has(s.ref_parent);
+  const children = new Map<string, string[]>();
+  const roots: string[] = [];
+  for (const s of snaps) {
+    if (isRoot(s)) roots.push(s.id);
+    else {
+      const c = children.get(s.ref_parent!);
+      if (c) c.push(s.id);
+      else children.set(s.ref_parent!, [s.id]);
+    }
+  }
+  const present = new Set<number>();
+  // undo entries: b*2 = delete b on exit, b*2+1 = add b back on exit
+  type Frame = { undo: number[]; kids: string[]; next: number };
+  const enter = (id: string): Frame => {
+    const undo: number[] = [];
+    const s = byId.get(id)!;
+    if (isRoot(s)) {
+      // a base: its births are the whole set
+      for (const b of present) undo.push(b * 2 + 1);
+      present.clear();
+    }
+    for (const v of evOf.get(id) ?? []) {
+      const b = v >> 1;
+      if ((v & 1) === 0) {
+        if (!present.has(b)) {
+          present.add(b);
+          undo.push(b * 2);
+        }
+      } else if (present.delete(b)) undo.push(b * 2 + 1);
+    }
+    visit(s, present);
+    return { undo, kids: children.get(id) ?? [], next: 0 };
+  };
+  const leave = (f: Frame) => {
+    for (let i = f.undo.length - 1; i >= 0; i--) {
+      const v = f.undo[i]!;
+      if ((v & 1) === 0) present.delete(v >> 1);
+      else present.add(v >> 1);
+    }
+  };
+  for (const root of roots) {
+    present.clear();
+    const stack: Frame[] = [enter(root)];
+    while (stack.length) {
+      const f = stack[stack.length - 1]!;
+      if (f.next < f.kids.length) stack.push(enter(f.kids[f.next++]!));
+      else {
+        leave(f);
+        stack.pop();
+      }
+    }
+  }
+}
+
+/** The bytes of one part (a profile's layer) by what becomes of them. */
+export interface PartBytes {
+  profile_id: string;
+  layer: string;
+  /** referenced by a current version */
+  now: number;
+  /** referenced by an older version that stays */
+  older: number;
+  /** referenced only by the versions in `remove` */
+  freeable: number;
+}
+
+/**
+ * Where the stored bytes are, if the versions in `remove` were deleted. Every blob is counted exactly once (a shared one
+ * in the best class that names it), so the parts add up, and `freeable` over all parts is what the deletion frees.
+ */
+export function partBytes(snaps: ModelSnap[], events: ModelEvent[], remove: ReadonlySet<string>): PartBytes[] {
+  const byId = new Map(snaps.map((s) => [s.id, s]));
+  const idx = new Map<string, number>();
+  const sizes: number[] = [];
+  const idxOf = (id: string, size: number): number => {
+    let i = idx.get(id);
+    if (i === undefined) {
+      idx.set(id, (i = sizes.length));
+      sizes.push(size);
+    } else if (sizes[i] === 0 && size > 0) sizes[i] = size;
+    return i;
+  };
+  const evOf = new Map<string, number[]>();
+  for (const e of events) {
+    if (!byId.has(e.snapshot_id)) continue;
+    const i = idxOf(e.blob_id, e.size);
+    let l = evOf.get(e.snapshot_id);
+    if (!l) evOf.set(e.snapshot_id, (l = []));
+    l.push(i * 2 + (e.dead ? 1 : 0));
+  }
+  const parts: PartBytes[] = [];
+  const partIdx = new Map<string, number>();
+  // blob -> part * 3 + class (0 now, 1 older, 2 freeable); the lowest class wins
+  const got = new Map<number, number>();
+  const manifests = new Map(snaps.map((s) => [s.id, idxOf(s.manifest_blob, s.manifest_size)]));
+  walkForest(snaps, byId, evOf, (s, present) => {
+    const key = s.profile_id + "\u0000" + s.layer;
+    let p = partIdx.get(key);
+    if (p === undefined) {
+      partIdx.set(key, (p = parts.length));
+      parts.push({ profile_id: s.profile_id, layer: s.layer, now: 0, older: 0, freeable: 0 });
+    }
+    const cls = s.head ? 0 : remove.has(s.id) ? 2 : 1;
+    const take = (b: number) => {
+      const had = got.get(b);
+      if (had === undefined || cls < had % 3) got.set(b, p * 3 + cls);
+    };
+    take(manifests.get(s.id)!);
+    for (const b of present) take(b);
+  });
+  for (const [b, v] of got) parts[Math.floor(v / 3)]![(["now", "older", "freeable"] as const)[v % 3]!] += sizes[b]!;
+  return parts;
 }
 
 /** Least-squares slope (bytes per day) of (day, bytes) points; null with fewer than two distinct days. */

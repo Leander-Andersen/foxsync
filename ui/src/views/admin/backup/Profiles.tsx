@@ -319,6 +319,9 @@ function Details({ id, groups, onChanged }: { id: string; groups: Group[]; onCha
         />
       )}
       <div class="row">
+        <a class="btn" href={`#/admin/accounts/${d.account.id}/${d.id}`}>
+          Storage
+        </a>
         <button type="button" class="btn" onClick={() => setOwn(true)}>
           The account's own settings…
         </button>
