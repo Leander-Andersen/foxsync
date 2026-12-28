@@ -46,7 +46,7 @@ func (e *Engine) KnownRoot(family, root string) (string, error) {
 // ProfileRoots lists, for the GUI, the roots a new profile of the family can go to.
 func (e *Engine) ProfileRoots(family string) []string {
 	var out []string
-	for _, r := range discover.DefaultRoots(e.St.Env.Home, e.Cfg.ExtraRoots) {
+	for _, r := range discover.NewProfileRoots(e.St.Env.Home, e.Cfg.ExtraRoots) {
 		if r.Family != family {
 			continue
 		}

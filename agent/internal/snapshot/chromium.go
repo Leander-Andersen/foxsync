@@ -211,6 +211,7 @@ func (s *Staged) stageChromePrefs(abs string, pol *policy.Policy) error {
 	if err != nil {
 		return err
 	}
+	s.stageStore(doc)
 	tracked := chromium.TrackedNames(doc)
 	for name, txt := range chromium.Flatten(doc) {
 		if chromium.Tracked(tracked, name) {

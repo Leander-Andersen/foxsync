@@ -268,6 +268,12 @@ table.t tr.why ul { margin: 0; }
 .chip.absent::before { background: transparent; border: 1.5px solid var(--border-strong); }
 .nm { font-weight: 500; }
 .nodelete { max-width: 52ch; }
+.storelist { position: relative; z-index: 1; max-width: 52ch; margin-top: var(--s2); }
+.storelist summary { cursor: pointer; }
+.storelist label { gap: var(--s2); margin: var(--s2) 0; }
+.storelist ul { list-style: none; margin: 0; padding: 0; }
+.storelist li { margin-bottom: var(--s2); overflow-wrap: anywhere; }
+.storestate { font-weight: 600; }
 .okmark { display: inline-flex; align-items: center; gap: var(--s1); color: var(--ok); font-size: var(--fs-sm); }
 .okmark svg { width: 14px; height: 14px; }
 .dotline { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: center; }

@@ -30,7 +30,7 @@ export const shortId = (id: string | null | undefined) => (id ? id.slice(-8) : "
 const FAMILY_NAMES: Record<string, string> = { firefox: "Firefox", waterfox: "Waterfox", chromium: "Chromium", chrome: "Chrome", brave: "Brave", vivaldi: "Vivaldi", edge: "Edge", opera: "Opera", operagx: "Opera GX", common: "Common" };
 export const familyName = (f: string) => FAMILY_NAMES[f] ?? f;
 export const isChromiumBrowser = (f: string) => f in FAMILY_NAMES && !["firefox", "waterfox", "common"].includes(f);
-export const CHROMIUM_NOT_YET = "Not synced yet for Chrome-family browsers: extensions, passwords, sign-ins (cookies) and open tabs.";
+export const CHROMIUM_NOT_YET = "Not synced yet for Chrome-family browsers: passwords, sign-ins (cookies), open tabs and the data of extensions.";
 export const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 export { fingerprint } from "./fingerprint";

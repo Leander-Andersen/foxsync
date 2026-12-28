@@ -57,6 +57,9 @@ func Run(ctx context.Context, st *state.State, o Options) (*Result, error) {
 		}
 	}
 	note := func(f string, a ...any) { r.Notes = append(r.Notes, fmt.Sprintf(f, a...)) }
+	if st.AnyStoreInstall() { // removing their files would make the browser remove the extensions
+		note("Extensions that were installed from the store stay in your browsers.")
+	}
 	if o.Exe == "" || !filepath.IsAbs(o.Exe) {
 		return r, errors.New("the path of the foxsync program is not known")
 	}

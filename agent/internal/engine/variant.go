@@ -93,7 +93,7 @@ func (e *Engine) PickRoot(family, override string) (string, error) {
 		sb   bool
 	}
 	var cs []cand
-	for _, r := range discover.DefaultRoots(e.St.Env.Home, e.Cfg.ExtraRoots) {
+	for _, r := range discover.NewProfileRoots(e.St.Env.Home, e.Cfg.ExtraRoots) {
 		if r.Family != family {
 			continue
 		}

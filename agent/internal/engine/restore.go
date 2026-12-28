@@ -277,6 +277,9 @@ func (e *Engine) restoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
 	}
 	diagWritten(ctx, start, time.Since(writing), layers, res)
+	if cm := layers[policy.Common]; cm != nil && isChromium(m) {
+		e.noteShared(m, cm)
+	}
 	if cm := layers[policy.Common]; cm != nil && !isChromium(m) {
 		e.applyLook(m, cm.Look) // theme now, picker row now or once the browser is closed (section 45)
 	}

@@ -19,7 +19,8 @@ func InUse(dir string) (bool, string) {
 		return ChromiumInUse(root)
 	}
 	if target, err := os.Readlink(filepath.Join(dir, "lock")); err == nil {
-		if inUse, why := lockTarget(target); inUse {
+		// a Flatpak writes the pid of its sandbox, so a lock of this host is stale once the app certainly does not run
+		if inUse, why := lockTarget(target); inUse && !(localLock(target) && flatpakNotRunning(dir)) {
 			return true, why
 		}
 	}
@@ -49,6 +50,12 @@ func lockTarget(target string) (bool, string) {
 		return true, fmt.Sprintf("lock held by live pid %d", pid)
 	}
 	return false, "" // stale lock left behind by a crash
+}
+
+// localLock says a Firefox "lock" target names this host.
+func localLock(target string) bool {
+	host, _, _ := strings.Cut(target, "+")
+	return isLocalHost(strings.TrimSuffix(host, ":"))
 }
 
 func isLocalHost(host string) bool {
