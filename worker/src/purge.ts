@@ -2,7 +2,7 @@
 // The profile row goes first, in one batch with its tombstone: from then on it cannot be undone and no route shows it.
 // The rest is removed in small steps that can stop anywhere and go on later.
 import { gcBlobs } from "./gc";
-import { profileStub } from "./profiles";
+import { profileCalls } from "./profiles";
 import { recomputeAccountStmt } from "./quota";
 import { HttpError, auditStmt, json, parseUlid, step, ulid } from "./util";
 
@@ -53,7 +53,7 @@ export async function claimProfile(env: Env, pid: string, actor: string, now: nu
 export async function finishProfile(env: Env, pid: string, budget: Budget): Promise<boolean> {
   const t = await env.DB.prepare("SELECT account_id, done FROM removed_profiles WHERE id = ?1").bind(pid).first<{ account_id: string; done: number }>();
   if (!t || t.done) return true;
-  await profileStub(env, pid).forget(); // waits for a commit under way
+  await profileCalls(env, pid).forget(); // waits for a commit under way
   await env.DB.batch(
     ["layer_heads", "device_variants", "device_bases", "profile_refs"].map((tab) => env.DB.prepare(`DELETE FROM ${tab} WHERE profile_id = ?1`).bind(pid)),
   );

@@ -64,6 +64,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | a release for Linux only (no Windows programs) | `worker/src/{target,agent,setupFiles}.ts`, `release.sh --linux-only`, `ui/src/linuxonly.tsx`; `scripts/e2e-linuxonly.sh` | 107 |
 | privacy notice, "I have read it", download of own data; a new table needs a row | `worker/src/{privacy,privacyData}.ts`, `routes/privacy.ts`, `ui/src/views/privacy.tsx`, `internal/{api,localui}/privacy.go`, `cmd/foxsync/privacy.go`; `scripts/e2e-privacy.sh` | 113 |
 | time limits (audit 12 months, removed computers 90 days), deleting one's own account | `worker/src/{retire,accountDelete,deleteCode}.ts`, `routes/deletion.ts`, `ui/src/views/privacy.tsx`; `test/workers/limits.test.ts` | 117 |
+| what the server costs: counting per account, the price table, Admin > Costs | `worker/src/{meter,prices,costs}.ts`, `routes/costs.ts`, `ui/src/views/admin/Costs.tsx`, `cmd/foxsync/admin_costs.go`; `scripts/{e2e-costs.sh,check-costs.py}`; a new binding must be wrapped in `meter.ts` | 121 |
 | database | `worker/migrations` (applied by the Worker itself) | 15 |
 
 ## Checks

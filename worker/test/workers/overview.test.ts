@@ -114,6 +114,26 @@ describe("device variants and overview", () => {
     expect(t3).toBeGreaterThan(t1 - 1);
     expect(Date.now() - t3).toBeLessThan(10_000);
   });
+
+  it("a computer connected again: its new report replaces what its old record reported", async () => {
+    const old = await enrollDevice("shop-pc");
+    const other = await enrollDevice("other-pc");
+    const pid = await newProfile(old, "Shop");
+    const put = (d: Dev, over: Record<string, unknown>) => call("/api/devices/me/variants", { method: "PUT", token: d.access, json: [variant(pid, over)] });
+    await put(old, { conflicts: 7 });
+    await put(other, { conflicts: 1 });
+    const again = await enrollDevice("shop-pc");
+    const rows = async (d: Dev) => (await env.DB.prepare("SELECT conflicts FROM device_variants WHERE device_id = ?1").bind(d.deviceId).all()).results.length;
+    // while the old record is still heard from after the new one was made, both are computers and both stay
+    await env.DB.prepare("UPDATE devices SET last_seen_at = created_at + 100000000 WHERE id = ?1").bind(old.deviceId).run();
+    await put(again, {});
+    expect(await rows(old)).toBe(1);
+    await env.DB.prepare("UPDATE devices SET last_seen_at = ?2 WHERE id = ?1").bind(old.deviceId, Date.now() - 3 * 86_400_000).run();
+    await put(again, {});
+    expect(await rows(old)).toBe(0);
+    expect(await rows(other)).toBe(1); // another computer's report is its own
+    expect(await rows(again)).toBe(1);
+  });
 });
 
 describe("snapshot history", () => {

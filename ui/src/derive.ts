@@ -424,9 +424,21 @@ export function sortProfiles<T extends { p: ProfileInfo; rows: VRow[]; level?: L
   return out;
 }
 
-/** Conflicts as the Conflicts page counts them: by profile, not by computer (each computer reports the same ones). */
+/**
+ * Conflicts as the Conflicts page counts them: by profile, not by computer (each computer reports the same ones). Of one
+ * browser's copies of a profile the newest report counts: a computer that stopped reporting keeps its old number.
+ */
 export function conflictTotal(ov: Overview): number {
+  const newest = new Map<string, { pid: string; at: number; n: number }>();
+  for (const d of liveDevices(ov))
+    for (const v of d.variants) {
+      const key = v.profile_id + "|" + v.family;
+      const at = v.reported_at ?? 0;
+      const had = newest.get(key);
+      if (!had || at > had.at) newest.set(key, { pid: v.profile_id, at, n: v.conflicts });
+      else if (at === had.at) had.n = Math.max(had.n, v.conflicts);
+    }
   const most = new Map<string, number>();
-  for (const d of liveDevices(ov)) for (const v of d.variants) if (v.conflicts > (most.get(v.profile_id) ?? 0)) most.set(v.profile_id, v.conflicts);
+  for (const { pid, n } of newest.values()) if (n > (most.get(pid) ?? 0)) most.set(pid, n);
   return [...most.values()].reduce((a, b) => a + b, 0);
 }
