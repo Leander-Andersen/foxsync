@@ -20,6 +20,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"foxsync/internal/desktop"
+	"foxsync/internal/health"
 	"foxsync/internal/localui"
 	"foxsync/internal/notify"
 	"foxsync/internal/platform"
@@ -95,6 +96,9 @@ type runner struct {
 	updating   bool
 
 	restartFailed bool // checkBinary: the re-exec onto a replaced binary failed (tried once)
+
+	health    health.Report // the last health check
+	checkedAt time.Time
 
 	unlock      func() // releases tray.lock (a relaunched tray needs it)
 	started     time.Time
@@ -187,7 +191,17 @@ func (r *runner) status() Status {
 	r.mu.Lock()
 	sy, lf := r.syncing, r.lastFailed
 	r.mu.Unlock()
-	return Compute(r.o.St, time.Now(), sy, lf)
+	s := Compute(r.o.St, time.Now(), sy, lf)
+	// green only when every check of the health check is ok
+	if s.Kind == KindOK || s.Kind == KindAttention {
+		if time.Since(r.checkedAt) >= testknob.Millis("FOXSYNC_TEST_HEALTH_MS", 30*time.Second) {
+			r.checkedAt = time.Now()
+			r.health = health.Check(health.Env{St: r.o.St, Exe: r.o.Exe, Version: r.o.Version})
+			go health.Tell(context.Background(), r.o.St, r.o.Version, r.health)
+		}
+		s = withHealth(s, r.health)
+	}
+	return s
 }
 
 // addItem adds a menu entry that keeps one click while the tray is busy; systray itself drops a click nobody waits for.

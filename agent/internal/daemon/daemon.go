@@ -56,7 +56,9 @@ type Options struct {
 	// newer one; it returns whether the binary was replaced. It runs at most once per UpdateEvery
 	// (default 24h, remembered across restarts) and only while the server policy allows it
 	// (policy.auto_update, default true). Restart then restarts the service or re-executes.
-	Version     string
+	Version string
+	// Exe is the path this program was started from, for the health check ("" = the running executable).
+	Exe         string
 	UpdateEvery time.Duration
 	AutoUpdate  func(ctx context.Context) (updated bool, detail string, err error)
 	// CheckUpdate only looks (cheap): the latest published version and whether it is newer. Used while automatic
@@ -158,6 +160,7 @@ type Daemon struct {
 	reportedAt      time.Time // last variant report
 	hardwareFailed  time.Time
 	bases           basesReporter
+	healthAt        time.Time // last health check
 }
 
 func New(st *state.State, o Options) *Daemon {
@@ -302,6 +305,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			}
 		}
 	wait:
+		d.maybeHealth(ctx, d.eng)
 		d.diagSend(ctx)
 		before := d.wall() // the wall clock: the monotonic one stands still while the computer sleeps
 		select {
@@ -558,6 +562,7 @@ func (d *Daemon) engine(ctx context.Context) *engine.Engine {
 			return nil
 		}
 		d.noteLogin(err)
+		d.noteServer(err)
 		if !api.IsRejected(err) { // a refused login is recorded as that, once
 			d.diagFailed(diag.StepStart, err)
 		}
@@ -679,6 +684,7 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 			return
 		}
 		d.noteLogin(err)
+		d.noteServer(err)
 		if s := err.Error(); s != d.lastKeyErr {
 			d.lastKeyErr = s
 			d.log("warn", "key refresh failed", "err", err)
@@ -687,6 +693,7 @@ func (d *Daemon) refreshKeys(ctx context.Context, e *engine.Engine) {
 	}
 	d.lastKeyErr = ""
 	d.noteLogin(nil)
+	d.noteServer(nil)
 	d.clearDisabled()
 	links := len(e.Cfg.Mappings)
 	n := e.ReconcileDeleted(ctx)
@@ -857,10 +864,14 @@ func (d *Daemon) fail(w *watch, m state.Mapping, what string, err error) {
 		w.backoff = min(w.backoff*2, 30*time.Minute)
 	}
 	w.nextTry = time.Now().Add(w.backoff)
+	d.noteRoundHealth(m, err)
 	d.log("warn", what+" failed", "profile", m.LogicalID, "family", m.Family, "err", err, "retry_in", w.backoff)
 }
 
-func (d *Daemon) ok(w *watch) { w.backoff, w.nextTry = 0, time.Time{} }
+func (d *Daemon) ok(w *watch, m state.Mapping) {
+	w.backoff, w.nextTry = 0, time.Time{}
+	d.noteRoundHealth(m, nil)
+}
 
 // handle runs one round for one linked profile.
 func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) {
@@ -929,6 +940,8 @@ func (d *Daemon) handle(ctx context.Context, e *engine.Engine, m state.Mapping) 
 			return // it synced the profile as part of it
 		}
 	}
+	// changes of others, or the first transfer, wait for this browser to close
+	d.noteHeld(m, in && (w.notified != "" || m.FirstTransfer != ""))
 	now := time.Now()
 	switch {
 	case w.known && w.open && !in:
@@ -1019,6 +1032,7 @@ func (d *Daemon) firstTransfer(ctx context.Context, e *engine.Engine, m state.Ma
 		d.log("warn", "profile was linked without a recorded choice for the first transfer; treating it as merge (keeps both sides)", "profile", m.LogicalID)
 	}
 	if in {
+		d.noteHeld(m, true)
 		if !w.warnedUnsynced {
 			w.warnedUnsynced = true
 			d.log("warn", "profile was never synced and waits for the browser to close to join the synced profile", "profile", m.LogicalID, "intent", intent)
@@ -1038,7 +1052,7 @@ func (d *Daemon) firstTransfer(ctx context.Context, e *engine.Engine, m state.Ma
 		d.fail(w, m, "first transfer", err)
 		return true
 	}
-	d.ok(w)
+	d.ok(w, m)
 	w.warnedUnsynced = false
 	d.log("info", "first transfer finished; a backup was taken first", "profile", m.LogicalID, "intent", tr.Intent, "backup", filepath.Base(tr.Backup))
 	if len(tr.SignIn) > 0 {
@@ -1066,7 +1080,7 @@ func (d *Daemon) resolveBookmarks(ctx context.Context, e *engine.Engine, m state
 		return true
 	}
 	if done {
-		d.ok(w)
+		d.ok(w, m)
 		d.log("info", "synced bookmarks added to the profile; a backup was taken first", "profile", m.LogicalID)
 	}
 	return true
@@ -1083,7 +1097,7 @@ func (d *Daemon) push(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 	case err != nil:
 		d.fail(w, m, "push", err)
 	default:
-		d.ok(w)
+		d.ok(w, m)
 		d.clearQuota(m, res)
 		if engine.Waiting(res) {
 			e.NoteRound(m) // the round went through, but the computer is not in sync
@@ -1110,7 +1124,7 @@ func (d *Daemon) sync(ctx context.Context, e *engine.Engine, m state.Mapping, w 
 	case o.Conflict != nil:
 		d.fail(w, m, "sync (conflict)", o.Conflict)
 	default:
-		d.ok(w)
+		d.ok(w, m)
 		d.clearQuota(m, o.Pushed)
 		d.logResults("synced", m, o.Pushed)
 		if o.Applied != nil {

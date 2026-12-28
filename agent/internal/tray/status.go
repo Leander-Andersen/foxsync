@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"foxsync/internal/engine"
+	"foxsync/internal/health"
 	"foxsync/internal/state"
 )
 
@@ -92,6 +93,15 @@ func Compute(st *state.State, now time.Time, syncing, lastFailed bool) Status {
 		return Status{KindOK, "Waiting for the first sync"}
 	}
 	return Status{KindOK, "No profile on this computer is synced yet"}
+}
+
+// withHealth puts the health check over the state computed from the files: a broken computer is said first, and nothing
+// is ok while anything needs attention.
+func withHealth(s Status, rep health.Report) Status {
+	if len(rep.Problems) == 0 || s.Kind == KindAttention && rep.Level != health.Broken {
+		return s
+	}
+	return Status{KindAttention, "Needs attention: " + cleanLine(rep.Problems[0].Text)}
 }
 
 func browserLabel(family string) string {

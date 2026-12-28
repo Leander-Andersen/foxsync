@@ -1,0 +1,65 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+
+	"foxsync/internal/health"
+	"foxsync/internal/platform"
+	"foxsync/internal/state"
+)
+
+func healthEnv(st *state.State) health.Env {
+	return health.Env{St: st, Exe: exePath, Version: version}
+}
+
+// printHealth is the health check in words: one line when all is well, the reasons first when not.
+func printHealth(out io.Writer, rep health.Report) {
+	switch rep.Level {
+	case health.OK:
+		fmt.Fprintln(out, "foxsync on this computer works.")
+		return
+	case health.Broken:
+		fmt.Fprintln(out, "foxsync on this computer is BROKEN:")
+	default:
+		fmt.Fprintln(out, "foxsync on this computer needs attention:")
+	}
+	repair := false
+	for _, p := range rep.Problems {
+		fmt.Fprintf(out, "  %s %s\n", p.Text, p.Fix)
+		repair = repair || p.Action == health.ActRepair
+	}
+	if repair {
+		fmt.Fprintln(out, "  Command: foxsync repair")
+	}
+}
+
+// foxsync repair: the same as the Repair button.
+func cmdRepair(ctx context.Context, st *state.State, args []string, out io.Writer) error {
+	if platform.Starter(exePath) {
+		return errStarter
+	}
+	fs := flag.NewFlagSet("repair", flag.ContinueOnError)
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usageErr("usage: foxsync repair")
+	}
+	restoreChannel(st)
+	rep, err := health.Repair(ctx, healthEnv(st), func(s string) { fmt.Fprintln(out, s) })
+	if err != nil && rep.Level == "" {
+		return err
+	}
+	printHealth(out, rep)
+	if err != nil {
+		return err
+	}
+	if rep.Level == health.Broken {
+		return &exitError{2, ""}
+	}
+	return nil
+}
