@@ -27,7 +27,8 @@ const segs = (about: CostAbout, b: CostBrief): Seg[] => PARTS.map(([part, color]
 
 const count = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 function quantity(unit: string, qty: number): string {
-  if (unit === "GB-month" || unit === "GB") return bytes(qty * 1e9) + (unit === "GB-month" ? "-months" : "");
+  // Cloudflare's GB is a thousand million bytes, so that the quantity times the price gives the cost
+  if (unit === "GB-month" || unit === "GB") return (qty < 1 ? qty.toPrecision(3) : qty.toFixed(2)) + " " + unit;
   if (unit === "month" || unit === "database-month") return String(qty);
   if (unit === "million GB-s") return (qty < 10 ? qty.toPrecision(2) : count.format(qty)) + " GB-s";
   return count.format(Math.round(qty));
