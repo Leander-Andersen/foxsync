@@ -57,3 +57,11 @@ on: settings by the block list (section 118), bookmarks, history, and zoom and s
 Extensions are listed only: the list of installed ones is read from Secure Preferences, which is never written, and no
 install is set up (on Windows that would take the registry). Zoom, permissions and the list have not been measured
 on a real Windows browser.
+
+## Installing over a running foxsync (measured on Windows Server, 2026-12-28)
+
+A foxsync from before this version does not know `quit`. Windows Installer then moves the program in use to
+`C:\Config.Msi\*.rbf`, asks for no restart (`REBOOT=ReallySuppress`, exit code 3010 in a quiet install), and the old
+process goes on running under that name. "Open foxsync" at the end closes it. After a quiet install the old background
+sync restarts itself onto the new program (not measured for that case), and an old window's server closes the next time
+foxsync is opened.
