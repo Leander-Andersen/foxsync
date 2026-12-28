@@ -124,4 +124,5 @@ free number, its own file and a line here.
 - 116: [Zoom and site permissions of Chrome-family profiles](design/116-zoom-and-site-permissions.md)
 - 117: [Time limits, and deleting one's own account](design/117-time-limits-self-delete.md)
 - 118: [Chrome family: settings travel by a block list](design/118-chromium-block-list.md)
+- 120: [Windows: an ordinary program](design/120-windows-ordinary-program.md)
 - 121: [What the server costs](design/121-costs.md)

@@ -49,7 +49,7 @@ const add: Add = (method, pattern, scope, handler) => {
 
 // ---- public ----
 add("GET", "/install.sh", "public", async (c) => installScript(c.req.url, releasePubkeyFor(c.env)));
-add("GET", "/install.ps1", "public", async (c) => installPowerShell(c.req.url, releasePubkeyFor(c.env)));
+add("GET", "/install.ps1", "public", async (c) => installPowerShell(c.req.url));
 add("GET", "/doctor.sh", "public", async () => doctorShell());
 add("GET", "/doctor.ps1", "public", async () => doctorPowerShell());
 // The policy is signed with the release key: the body is exactly JSON.stringify(policy/default.json) and the detached

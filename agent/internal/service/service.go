@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -167,8 +166,8 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 	method := o.Method
 	if method == "" {
 		switch {
-		case runtime.GOOS == "windows":
-			method = Task
+		case goos == "windows":
+			method = Startup
 		case realSystem() && systemdUsable():
 			method = Systemd
 		case realSystem() && cronUsable():
@@ -179,7 +178,7 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 	}
 	res := &Result{Method: method}
 	// Windows: another method replaces what was there, and the program that the old one started is stopped
-	if prev := InstalledMethod(env); goos == "windows" && prev != "" && prev != method && !o.DryRun {
+	if prev := InstalledMethod(env); goos == "windows" && prev != "" && prev != method && method != Startup && !o.DryRun {
 		done, err := removeAll(env, false)
 		if err == nil {
 			var stopped bool
@@ -193,6 +192,14 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 		res.Detail = append(res.Detail, done...)
 	}
 	switch method {
+	case Startup:
+		res.Detail = append(res.Detail, "startup entry of this account: foxsync starts when you sign in")
+		if o.DryRun {
+			return res, nil
+		}
+		if err := SetSignIn(env, exe, true); err != nil {
+			return nil, err
+		}
 	case Systemd:
 		p := unitPath(env)
 		res.Detail = append(res.Detail, "unit: "+p)
@@ -241,30 +248,6 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 			return nil, fmt.Errorf("crontab: %v: %s", err, bytes.TrimSpace(b))
 		}
 		res.Detail = append(res.Detail, "crontab entries installed (@reboot + 30 minute watchdog)")
-	case Task:
-		res.Detail = append(res.Detail, "scheduled task: "+TaskName()+" (starts at logon, this user only)")
-		if o.DryRun {
-			res.Detail = append(res.Detail, "(dry run) would register the task with schtasks /Create /XML and run it")
-			return res, nil
-		}
-		if err := registerTask(env, exe); err != nil {
-			return nil, err
-		}
-		if !realSystem() {
-			res.Detail = append(res.Detail, "FOXSYNC_HOME is set: task definition written but Task Scheduler not invoked")
-			return res, nil
-		}
-		if err := removeLegacyTask(); err != nil {
-			res.Detail = append(res.Detail, "the old task "+legacyTaskName+" could not be removed yet ("+err.Error()+")")
-		}
-		if err := startTask(); err != nil {
-			res.Detail = append(res.Detail, "registered; could not start it now ("+err.Error()+"); it starts at your next sign-in")
-		} else if !waitRunning(env) {
-			// schtasks reports success although nothing runs when the user is not signed in at the desktop
-			res.Detail = append(res.Detail, "registered the task; the background sync is not running yet: it starts at your next sign-in")
-		} else {
-			res.Detail = append(res.Detail, "registered and started the task")
-		}
 	case Autostart:
 		p := desktopPath(env)
 		res.Detail = append(res.Detail, "autostart entry: "+p)
@@ -286,7 +269,7 @@ func Install(env paths.Env, exe string, o Options) (*Result, error) {
 // Methods is what --method accepts, as the user of this system is told.
 func Methods() string {
 	if goos == "windows" {
-		return "task"
+		return Startup
 	}
 	return "systemd|cron|autostart|task"
 }
@@ -319,6 +302,12 @@ func Uninstall(env paths.Env, o Options) ([]string, error) {
 func removeAll(env paths.Env, dry bool) ([]string, error) {
 	o := Options{DryRun: dry}
 	var done []string
+	if goos == "windows" {
+		d, err := removeStartup(env, o.DryRun)
+		if done = append(done, d...); err != nil {
+			return done, err
+		}
+	}
 	if p := unitPath(env); fileExists(p) {
 		if realSystem() && !o.DryRun {
 			_, _ = run("systemctl", "--user", "disable", "--now", "foxsync.service")

@@ -1,14 +1,12 @@
 package service
 
 import (
-	"encoding/binary"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode/utf16"
 
 	"foxsync/internal/paths"
 	"foxsync/internal/state"
@@ -21,28 +19,14 @@ const (
 
 // fakeScheduler is one computer's Task Scheduler: names are shared by every account.
 type fakeScheduler struct {
-	tasks      map[string]string
-	failCreate bool
-	ran        []string
+	tasks map[string]string
+	ran   []string
 }
 
 func (f *fakeScheduler) run(args ...string) ([]byte, error) {
 	name := args[2]
 	_, there := f.tasks[name]
 	fail := func() ([]byte, error) { return []byte("ERROR"), errors.New("exit status 1") }
-	switch args[0] {
-	case "/Create":
-		b, err := os.ReadFile(args[4])
-		if err != nil || f.failCreate {
-			return fail()
-		}
-		u := make([]uint16, (len(b)-2)/2)
-		for i := range u {
-			u[i] = binary.LittleEndian.Uint16(b[2+2*i:])
-		}
-		f.tasks[name] = string(utf16.Decode(u))
-		return nil, nil
-	}
 	if !there {
 		return fail()
 	}
@@ -59,6 +43,11 @@ func (f *fakeScheduler) run(args ...string) ([]byte, error) {
 	return nil, nil
 }
 
+// oldTask is the definition an older foxsync registered.
+func oldTask(exe, user string) string {
+	return "<Task><Principals><Principal><UserId>" + user + "</UserId></Principal></Principals><Exec><Command>" + exe + "</Command></Exec></Task>"
+}
+
 // installedBefore is Alice's computer as the previous version left it: a marker and the task "foxsync" of owner.
 func installedBefore(t *testing.T, owner string) (paths.Env, string, *fakeScheduler) {
 	env := fakeWindows(t)
@@ -67,9 +56,9 @@ func installedBefore(t *testing.T, owner string) (paths.Env, string, *fakeSchedu
 	currentSID = func() string { return aliceSID }
 	startWait = 0
 	exe := filepath.Join(env.Home, "foxsync.exe")
-	f := &fakeScheduler{tasks: map[string]string{legacyTaskName: TaskXML(exe, owner)}}
+	f := &fakeScheduler{tasks: map[string]string{legacyTaskName: oldTask(exe, owner)}}
 	schtasks = f.run
-	if err := os.WriteFile(taskMarkerPath(env), utf16LE(TaskXML(exe, aliceSID)), 0o600); err != nil {
+	if err := os.WriteFile(taskMarkerPath(env), []byte(oldTask(exe, aliceSID)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return env, exe, f
@@ -128,8 +117,8 @@ func TestEnsureLeavesAnInstalledTaskAsItIs(t *testing.T) {
 	}
 }
 
-// A task of this account without its marker (a cleared data folder) is installed: nothing is registered over it.
-func TestEnsureDoesNotRegisterOverATaskWithoutItsMarker(t *testing.T) {
+// A task of this account without its marker (a cleared data folder) stays as it is: the program is only started.
+func TestEnsureDoesNotTouchATaskWithoutItsMarker(t *testing.T) {
 	env, exe, f := installedBefore(t, aliceSID)
 	if err := os.WriteFile(exe, nil, 0o700); err != nil {
 		t.Fatal(err)
@@ -138,9 +127,8 @@ func TestEnsureDoesNotRegisterOverATaskWithoutItsMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := f.tasks[legacyTaskName]
-	ensured(t, env, exe)
-	if len(f.tasks) != 1 || f.tasks[legacyTaskName] != old || len(f.ran) != 1 {
-		t.Fatal(f.tasks, f.ran)
+	if n := ensured(t, env, exe); n != 1 || len(f.tasks) != 1 || f.tasks[legacyTaskName] != old || len(f.ran) != 0 {
+		t.Fatal(n, f.tasks, f.ran)
 	}
 }
 
@@ -153,11 +141,13 @@ func TestAnotherAccountsTaskIsNeverTouched(t *testing.T) {
 	if _, err := QueryTask(); !errors.Is(err, ErrTaskTaken) {
 		t.Fatal(err)
 	}
-	if _, err := Install(env, exe, Options{Method: Task}); err != nil { // foxsync install-service
+	f.tasks[TaskName()] = oldTask(exe, aliceSID)
+	windowsStartup(t)
+	if err := SetSignIn(env, exe, true); err != nil { // the person turns "Start foxsync when I sign in" on
 		t.Fatal(err)
 	}
-	if f.tasks[TaskName()] == "" || f.tasks[legacyTaskName] != bobs {
-		t.Fatal(f.tasks)
+	if len(f.tasks) != 1 || f.tasks[legacyTaskName] != bobs {
+		t.Fatal("only the own task goes", f.tasks)
 	}
 	if _, err := Uninstall(env, Options{}); err != nil {
 		t.Fatal(err)
@@ -167,34 +157,12 @@ func TestAnotherAccountsTaskIsNeverTouched(t *testing.T) {
 	}
 }
 
-func TestAFailedInstallLeavesTheOldTaskWorking(t *testing.T) {
+// Both names an older foxsync of this account used are removed by the move.
+func TestTheMoveRemovesTheOwnOldTasks(t *testing.T) {
 	env, exe, f := installedBefore(t, aliceSID)
-	old := f.tasks[legacyTaskName]
-	f.failCreate = true
-	if _, err := Install(env, exe, Options{Method: Task}); err == nil {
-		t.Fatal("no error")
-	}
-	if len(f.tasks) != 1 || f.tasks[legacyTaskName] != old {
-		t.Fatal(f.tasks)
-	}
-	if err := startTask(); err != nil || len(f.ran) != 1 || f.ran[0] != legacyTaskName {
-		t.Fatal("the old task is not started", err, f.ran)
-	}
-	if xml, err := QueryTask(); err != nil || xml != old {
-		t.Fatal("doctor does not see the old task", err)
-	}
-}
-
-func TestInstallAndUninstallRemoveTheOwnOldTask(t *testing.T) {
-	env, exe, f := installedBefore(t, aliceSID)
-	if _, err := Install(env, exe, Options{Method: Task}); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.tasks) != 1 || f.tasks[TaskName()] == "" {
-		t.Fatal(f.tasks)
-	}
-	f.tasks[legacyTaskName] = TaskXML(exe, aliceSID)
-	if _, err := Uninstall(env, Options{}); err != nil || len(f.tasks) != 0 {
-		t.Fatal(err, f.tasks)
+	f.tasks[TaskName()] = oldTask(exe, aliceSID)
+	windowsStartup(t)
+	if err := SetSignIn(env, exe, true); err != nil || len(f.tasks) != 0 || InstalledMethod(env) != Startup {
+		t.Fatal(err, f.tasks, InstalledMethod(env))
 	}
 }

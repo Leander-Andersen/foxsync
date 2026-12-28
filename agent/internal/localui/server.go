@@ -25,6 +25,7 @@ import (
 
 	"foxsync/internal/engine"
 	"foxsync/internal/selfrepair"
+	"foxsync/internal/service"
 	"foxsync/internal/state"
 )
 
@@ -60,6 +61,9 @@ type Options struct {
 	// EnableService (nil = not available) does what `foxsync install-service` does and starts the background sync;
 	// it also clears the owner's "removed on purpose" mark. Behind the Settings page's "Turn background sync back on".
 	EnableService func() error
+	// SignIn and SetSignIn (nil outside Windows): starting foxsync at sign-in is the person's answer.
+	SignIn    func() service.SignIn
+	SetSignIn func(bool) error
 	// Uninstall (nil = not available) removes foxsync from this computer, like `foxsync uninstall`.
 	Uninstall func(ctx context.Context, forget bool, log func(string)) (any, error)
 	// Policy is the server an administrator set for this computer (default setup.PolicyServer).
@@ -279,6 +283,7 @@ func (s *Server) handler() http.Handler {
 		writeJSON(w, 200, map[string]any{"mode": "local", "version": s.Opt.Version})
 	})
 	// the owner's own tools (foxsync update, gui, tray) ask a server that runs an older version to make room
+	s.signInRoutes(mux)
 	mux.HandleFunc("POST /local-api/shutdown", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true})
 		go func() { time.Sleep(200 * time.Millisecond); s.markStop(false); s.Stop() }()

@@ -6,9 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"foxsync/internal/release"
 )
+
+// goos is a variable for tests.
+var goos = runtime.GOOS
 
 // Found is what setup meets on the computer.
 type Found int
@@ -114,6 +118,9 @@ func Install(ctx context.Context, o Options) (*Result, error) {
 	}
 	for _, step := range []struct{ cmd, what string }{{"install-service", "the background sync"}, {"install-desktop", "the start at sign-in"}} {
 		if repair && o.Off != nil && o.Off(step.cmd) { // switched off by the person: a repair leaves it off
+			continue
+		}
+		if goos == "windows" && step.cmd == "install-service" { // starting at sign-in is asked for, on foxsync's page
 			continue
 		}
 		if err := o.Run(ctx, res.Exe, step.cmd); err != nil {

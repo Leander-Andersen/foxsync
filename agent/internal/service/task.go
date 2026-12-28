@@ -1,27 +1,20 @@
 package service
 
 import (
-	"encoding/binary"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
-	"unicode/utf16"
 
-	"foxsync/internal/fsutil"
 	"foxsync/internal/paths"
 	"foxsync/internal/platform"
 )
 
-// Task is the Windows method (DESIGN section 52): a Task Scheduler task that starts `foxsync daemon` when the
-// user logs on. It is registered for the current user only and runs with that user's normal rights, so it needs no
-// administrator. The task definition is XML (the only way to set restart and battery behaviour) given to
-// schtasks.exe; the XML text that was registered is kept in the data dir, as the sign that a task was installed. Task names
-// are shared by the whole computer, so each account's task carries its SID (section 52.9). Only a command of the user
-// registers, changes or deletes a task: the background sync and the tray only read and run an installed one.
+// Task is how older Windows installs start (DESIGN sections 52 and 120): a Task Scheduler task of this user. foxsync
+// makes none any more. An existing one is run as it is, and removed when the person asks for something else (the
+// sign-in switch, Repair, uninstall). The definition that was registered was kept in the data dir: the sign that there is
+// one. Task names are shared by the whole computer, so each account's task carries its SID (section 52.9).
 const Task = "task"
 
 // legacyTaskName is the one name every account used before; only a task of this account is ever touched. Replaced in tests.
@@ -50,63 +43,6 @@ func xmlEscape(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&apos;").Replace(s)
 }
 
-// TaskXML is the task definition. user is DOMAIN\name (or just name). OS-neutral so it is tested on Linux.
-func TaskXML(exe, user string) string {
-	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo>
-    <Description>foxsync profile sync agent</Description>
-  </RegistrationInfo>
-  <Triggers>
-    <LogonTrigger>
-      <Enabled>true</Enabled>
-      <UserId>%[2]s</UserId>
-    </LogonTrigger>
-  </Triggers>
-  <Principals>
-    <Principal id="Author">
-      <UserId>%[2]s</UserId>
-      <LogonType>InteractiveToken</LogonType>
-      <RunLevel>LeastPrivilege</RunLevel>
-    </Principal>
-  </Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
-    <AllowStartOnDemand>true</AllowStartOnDemand>
-    <Enabled>true</Enabled>
-    <Hidden>false</Hidden>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <RestartOnFailure>
-      <Interval>PT1M</Interval>
-      <Count>999</Count>
-    </RestartOnFailure>
-  </Settings>
-  <Actions Context="Author">
-    <Exec>
-      <Command>%[1]s</Command>
-      <Arguments>daemon</Arguments>
-    </Exec>
-  </Actions>
-</Task>
-`, xmlEscape(exe), xmlEscape(user))
-}
-
-// utf16LE encodes s with a byte order mark: the encoding schtasks /XML reads reliably.
-func utf16LE(s string) []byte {
-	u := utf16.Encode([]rune(strings.ReplaceAll(s, "\n", "\r\n")))
-	b := make([]byte, 2+2*len(u))
-	b[0], b[1] = 0xFF, 0xFE
-	for i, c := range u {
-		binary.LittleEndian.PutUint16(b[2+2*i:], c)
-	}
-	return b
-}
-
 // taskUser is the account the task runs as: the SID of the current token (right for domain, Microsoft and renamed
 // accounts alike, where DOMAIN\name from the environment can be wrong), else DOMAIN\name.
 func taskUser() string {
@@ -125,27 +61,6 @@ func taskUser() string {
 
 // schtasks runs schtasks.exe (replaced in tests).
 var schtasks = func(args ...string) ([]byte, error) { return run("schtasks", args...) }
-
-// registerTask registers the task with schtasks from a temporary XML file and only then writes the marker: a failed
-// registration leaves no marker behind, so nothing believes a task exists that was never created (and the next
-// Ensure tries again). Under FOXSYNC_HOME the real Task Scheduler is never touched; the marker is written alone.
-func registerTask(env paths.Env, exe string) error {
-	xml := utf16LE(TaskXML(platform.BackgroundExe(exe), taskUser())) // the window-less program on Windows
-	if err := fsutil.MkdirPrivate(env.DataDir); err != nil {
-		return err
-	}
-	if realSystem() {
-		tmp := taskMarkerPath(env) + "." + strconv.Itoa(os.Getpid()) + ".new" // the daemon and a command may register at once
-		if err := fsutil.WriteFileAtomic(tmp, xml, 0o600); err != nil {
-			return err
-		}
-		defer os.Remove(tmp)
-		if out, err := schtasks("/Create", "/TN", TaskName(), "/XML", tmp, "/F"); err != nil {
-			return fmt.Errorf("schtasks /Create: %v: %s", err, strings.TrimSpace(string(out)))
-		}
-	}
-	return fsutil.WriteFileAtomic(taskMarkerPath(env), xml, 0o600)
-}
 
 // queryTask reads a task's definition. It changes nothing.
 func queryTask(name string) (string, error) {
@@ -201,19 +116,6 @@ func QueryTask() (string, error) {
 		}
 	}
 	return xml, err
-}
-
-// removeLegacyTask deletes the old task, but only once this account's own task is there (part of install-service).
-// Deleting a task does not end the program it started.
-func removeLegacyTask() error {
-	if _, ok := legacyTask(); !ok {
-		return nil
-	}
-	if xml, err := queryTask(TaskName()); err != nil || !ownTask(xml) {
-		return fmt.Errorf("the scheduled task %s cannot be confirmed; the old task %s stays", TaskName(), legacyTaskName)
-	}
-	out, err := schtasks("/Delete", "/TN", legacyTaskName, "/F")
-	return wrapOut(err, out)
 }
 
 // removeTask deletes the task and its marker; it reports what it did.

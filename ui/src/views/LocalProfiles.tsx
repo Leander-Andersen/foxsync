@@ -153,10 +153,12 @@ function StoreList({ p, onDone }: { p: LocalProfile; onDone: () => void }) {
         Extensions from the store: {st.items.length}
         {open > 0 && `, ${open} not installed here`}
       </summary>
-      <label class="row">
-        <input type="checkbox" checked={st.auto} onChange={(e) => void set((e.target as HTMLInputElement).checked)} />
-        <span>Install them by themselves</span>
-      </label>
+      {!st.list_only && (
+        <label class="row">
+          <input type="checkbox" checked={st.auto} onChange={(e) => void set((e.target as HTMLInputElement).checked)} />
+          <span>Install them by themselves</span>
+        </label>
+      )}
       {st.note && <p class="muted">{st.note}</p>}
       <ul>
         {st.items.map((i) => (

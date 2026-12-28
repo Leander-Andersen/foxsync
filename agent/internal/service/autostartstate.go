@@ -19,6 +19,16 @@ func AutostartState(env paths.Env, goos string, taskQuery func() (string, error)
 	switch method := InstalledMethod(env); method {
 	case "":
 		return "", ""
+	case Startup:
+		switch s := SignInState(env); {
+		case !s.Want:
+			return "", ""
+		case s.OffInWindows:
+			return "", "it is switched off in Windows' startup settings"
+		case !s.Present:
+			return "", "its startup entry is gone"
+		}
+		return Startup, ""
 	case Task:
 		if goos != "windows" || os.Getenv("FOXSYNC_HOME") != "" || taskQuery == nil {
 			return method, ""

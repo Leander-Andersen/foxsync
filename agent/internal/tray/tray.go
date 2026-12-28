@@ -46,6 +46,10 @@ type Options struct {
 	// tray started (so a daemon that the login scheduler is still starting is not raced).
 	EnsureDaemon func()
 	EnsureEvery  time.Duration // default 5 minutes
+	// EnsureNow also calls EnsureDaemon when the tray starts: where the tray is what starts foxsync at sign-in (Windows).
+	EnsureNow bool
+	// OnQuit (nil = the entry only removes the icon) stops the background sync; the entry then closes all of foxsync.
+	OnQuit func()
 	// EnsureDesktop (nil = never) puts the application-menu entry back when it is missing; called once at start.
 	EnsureDesktop func()
 }
@@ -148,6 +152,9 @@ func Run(ctx context.Context, o Options) error {
 		o.EnsureEvery = testknob.Millis("FOXSYNC_TEST_ENSURE_MS", 5*time.Minute)
 	}
 	r := &runner{o: o, unlock: unlock, started: time.Now()}
+	if o.EnsureNow && o.EnsureDaemon != nil {
+		go o.EnsureDaemon()
+	}
 	serve(ctx, o.St, o.PollEvery, func(done func()) { systray.Run(r.onReady, done) }, systray.Quit, func() {
 		unlock()
 		os.Exit(0)
@@ -204,6 +211,14 @@ func (r *runner) status() Status {
 	return s
 }
 
+// quitWords is the last menu entry: all of foxsync, or only the icon.
+func quitWords(all bool) (title, tooltip string) {
+	if all {
+		return "Quit foxsync", "Close foxsync: nothing syncs until you open it again"
+	}
+	return "Quit tray", "Remove this icon (syncing keeps running)"
+}
+
 // addItem adds a menu entry that keeps one click while the tray is busy; systray itself drops a click nobody waits for.
 func addItem(title, tooltip string) *systray.MenuItem {
 	m := systray.AddMenuItem(title, tooltip)
@@ -234,7 +249,7 @@ func (r *runner) onReady() {
 		shares[i].Hide()
 	}
 	systray.AddSeparator()
-	quit := addItem("Quit tray", "Remove this icon (syncing keeps running)")
+	quit := addItem(quitWords(r.o.OnQuit != nil))
 
 	var lastKind, lastLine, lastPause, lastOffer, lastWaiting string
 	reviewShown, keyReviewShown := false, false
@@ -385,6 +400,9 @@ func (r *runner) onReady() {
 			case <-pause.ClickedCh:
 				_ = r.o.St.SetUserPaused(!r.o.St.UserPaused())
 			case <-quit.ClickedCh:
+				if r.o.OnQuit != nil {
+					r.o.OnQuit()
+				}
 				systray.Quit()
 				return
 			}

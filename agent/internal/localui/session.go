@@ -123,6 +123,13 @@ func ParseSession(sess *state.UISession) (port int, token string, ok bool) {
 	return p, tok, true
 }
 
+// Quit stops a running window server, when there is one.
+func Quit(st *state.State) {
+	if sess, err := st.LoadUISession(); err == nil && sess.PID != os.Getpid() && Alive(sess) {
+		stopServer(sess)
+	}
+}
+
 // Retire asks a running GUI server to restart after an update, so that it runs the new version on the same
 // port and session (an open tab reconnects by itself). A server too old to know that exits instead. The server
 // that is running this very update (the GUI's Install button) is left alone: it notices the replaced file
@@ -213,20 +220,14 @@ func HasDisplay() bool {
 	return hasDisplay()
 }
 
+// Open opens target in the default browser, whether or not there is a display to be seen.
+func Open(target string) error { return openURL(target) }
+
 // OpenBrowser opens url with xdg-open, detached. It returns false (and does nothing) without a display
 // or without xdg-open; the caller then prints the address.
 func OpenBrowser(target string) bool {
 	if NoBrowser() || !HasDisplay() {
 		return false
 	}
-	c, err := OpenCommand(target)
-	if err != nil {
-		return false
-	}
-	c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
-	if c.Start() != nil {
-		return false
-	}
-	go func() { _ = c.Wait() }()
-	return true
+	return Open(target) == nil
 }

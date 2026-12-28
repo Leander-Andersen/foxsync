@@ -7,8 +7,8 @@ import "foxsync/internal/paths"
 // The login entry is a Windows concept (HKCU Run key); on other systems the freedesktop files are used.
 func installLogin(paths.Env, string, bool) ([]string, error) { return nil, nil }
 func removeLogin(paths.Env, bool) ([]string, error)          { return nil, nil }
-func loginEntryExists(paths.Env) bool                        { return true }
 func ensureApps(string) error                                { return nil }
+func dropApps() error                                        { return nil }
 
 // RemoveInstall removes what the Windows installer registered; elsewhere the installer registers nothing.
 func RemoveInstall(paths.Env, string, bool) ([]string, error) { return nil, nil }

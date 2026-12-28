@@ -1,0 +1,39 @@
+# Before you test foxsync on Windows
+
+This is a test version. It can have faults that lose or mix up browser data.
+
+**Make a backup of your browser profile first.** Close the browser and copy its profile folder somewhere else
+(Firefox: `%APPDATA%\Mozilla\Firefox\Profiles`, Waterfox: `%APPDATA%\Waterfox\Profiles`, Chrome:
+`%LOCALAPPDATA%\Google\Chrome\User Data`, Edge and Brave have their own folder beside it).
+
+## What it does
+
+- Copies the parts of your browser profiles that you choose (bookmarks, history, settings, add-ons) to the server you
+  connect it to, encrypted on your computer before it leaves, and brings them to your other computers.
+- Never copies saved passwords, cookies, sign-ins, form history or payment data.
+- Runs for your account only, without administrator rights. While it syncs, a fox icon is by the clock. "Quit
+  foxsync" there closes it.
+- It asks before it starts when you sign in. You can change that in its Settings, or in Windows under Settings, Apps,
+  Startup.
+
+## What it stores
+
+- On your computer, in `%LOCALAPPDATA%\foxsync`: the program, its settings, your encryption key, logs, and backups
+  of what it changed in your profiles.
+- On the server: your profiles, encrypted, and what the server's administrator sees: the computer's name, the
+  account, times and sizes.
+- Error reports are sent only if you say yes.
+
+## Installing
+
+The installer and the program are not code-signed. Windows may show "Windows protected your PC" or name the publisher
+as unknown. Whether to run it is your decision. Only get the installer from the server of the person who asked you to
+test.
+
+**If Windows Security (Defender) or another antivirus program warns about foxsync: stop.** Do not go on. Send the exact
+words of the warning, the name it gives the threat and what you were doing to the person who asked you to test.
+
+## Removing it
+
+Windows Settings, Apps, Installed apps, foxsync, Uninstall. Your settings and keys stay in the folder above for
+another install; delete the folder to be rid of them.

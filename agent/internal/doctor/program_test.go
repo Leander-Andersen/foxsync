@@ -49,7 +49,7 @@ func TestATaskOfAMissingProgramIsSaid(t *testing.T) {
 	write(t, filepath.Join(r.st.Env.DataDir, "task.xml"), "")
 	exe := filepath.Join(t.TempDir(), "R&D", "foxsyncw.exe")
 	r.env.Autostart = func() (string, string) {
-		return autostartState(r.st.Env, "windows", func() (string, error) { return service.TaskXML(exe, "me"), nil })
+		return autostartState(r.st.Env, "windows", func() (string, error) { return "<Command>" + strings.ReplaceAll(exe, "&", "&amp;") + "</Command>", nil })
 	}
 	if x := r.want(r.run(), "install.autostart", Warn); !strings.Contains(x.Message, "not there") || !strings.Contains(x.Message, "R&D") {
 		t.Fatalf("%+v", x)

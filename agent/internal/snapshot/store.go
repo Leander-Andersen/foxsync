@@ -8,7 +8,11 @@ import (
 	"strings"
 	"unicode"
 
+	"foxsync/internal/chromium"
+	"foxsync/internal/fsutil"
 	"foxsync/internal/policy"
+	"maps"
+	"path/filepath"
 )
 
 // Extensions and themes from a browser's store (design 112). Their ids and shown names travel, in the shared layer of
@@ -26,8 +30,45 @@ const (
 	StoreEdge      = "edge" // an extension of Edge's own store
 )
 
-// storeRead is off where the ids are not kept in Preferences or were not measured.
-var storeRead = runtime.GOOS == "linux"
+// storeRead is off where the list cannot be read. On Windows it is listed only: foxsync installs nothing there (that
+// would take the registry), and the browser keeps what is installed in Secure Preferences, which is only ever read.
+var (
+	storeRead    = runtime.GOOS == "linux" || runtime.GOOS == "windows"
+	storeInstall = runtime.GOOS == "linux"
+	storeSecure  = runtime.GOOS == "windows"
+)
+
+// StoreInstallable says whether foxsync sets up installs on this system.
+func StoreInstallable() bool { return storeInstall }
+
+// StoreDoc is what ReadStore reads for the profile in dir: its Preferences (doc), with the list of installed extensions
+// from Secure Preferences where the browser keeps it there.
+func StoreDoc(dir string, doc map[string]any) map[string]any {
+	if !storeSecure {
+		return doc
+	}
+	b, err := fsutil.ReadIfThere(filepath.Join(dir, "Secure Preferences"))
+	if err != nil || b == nil {
+		return doc
+	}
+	secure, err := chromium.ParsePrefs(b)
+	if err != nil {
+		return doc
+	}
+	return mergeExtensions(doc, secure)
+}
+
+// mergeExtensions overlays secure's "extensions" on a copy of doc.
+func mergeExtensions(doc, secure map[string]any) map[string]any {
+	more, _ := secure["extensions"].(map[string]any)
+	out, ext := maps.Clone(doc), map[string]any{}
+	if have, ok := doc["extensions"].(map[string]any); ok {
+		maps.Copy(ext, have)
+	}
+	maps.Copy(ext, more)
+	out["extensions"] = ext
+	return out
+}
 
 // ValidStoreID says whether id can be an extension's: 32 letters a to p. Nothing else ever becomes a file name.
 func ValidStoreID(id string) bool {
@@ -191,11 +232,11 @@ func SetStoreItems(man *Manifest, items map[string]string) {
 // StoreReadable says whether this system's store installs are read and set up.
 func StoreReadable() bool { return storeRead }
 
-func (s *Staged) stageStore(doc map[string]any) {
+func (s *Staged) stageStore(dir string, doc map[string]any) {
 	if !storeRead {
 		return
 	}
-	st := ReadStore(doc)
+	st := ReadStore(StoreDoc(dir, doc))
 	s.Store = &st
 	for id, value := range st.Installed {
 		s.Prefs[policy.Common][StorePref+id] = storeRaw(value)

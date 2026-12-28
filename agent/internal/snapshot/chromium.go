@@ -211,7 +211,7 @@ func (s *Staged) stageChromePrefs(abs string, pol *policy.Policy) error {
 	if err != nil {
 		return err
 	}
-	s.stageStore(doc)
+	s.stageStore(filepath.Dir(abs), doc)
 	s.stageSites(doc)
 	tracked := chromium.TrackedNames(doc)
 	s.tracked, s.heldPrefs = tracked, map[string]bool{}

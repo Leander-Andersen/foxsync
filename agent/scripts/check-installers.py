@@ -20,6 +20,16 @@ COMPONENTS = {
     "Link": "{CD2C9D89-1FD4-410D-B3BB-097BA6C69C1C}",
     "Server": "{BA266198-F38E-4CB4-84E4-A9C7B2619826}",
 }
+# the MSI for one person (DESIGN section 120)
+USER_UPGRADE_CODE = "{2B7C1F0D-3A64-4E0B-9C1E-7A5D4F2B8E31}"
+USER_COMPONENTS = {
+    "Program": "{7D1E2A93-5C0B-4F7E-8A26-91B3C4D5E6F7}",
+    "Console": "{0E5B7C21-6D49-4A8F-B3D2-5F6A7B8C9D01}",
+    "Marker": "{4A9C3E55-1B72-4D06-9F84-2C3D4E5F6A7B}",
+    "Menu": "{C3F1A8B4-72D5-4E19-AB60-3D4E5F6A7B8C}",
+    "Link": "{8B2D6F40-E3A1-4C97-95F8-4E5F6A7B8C9D}",
+    "Server": "{F6E4B2D8-9A07-4B35-8C1D-5F6A7B8C9D0E}",
+}
 ARCHES = {"amd64": "amd64", "arm64": "arm64", "armhf": "armv7"}
 DEB_FILES = {
     "usr/lib/foxsync/foxsync": 0o755,
@@ -153,6 +163,75 @@ def check_msi(msi, program, version, tmp):
     need("foxsyncw.exe" in found and sha(found["foxsyncw.exe"]) == sha(program), "msi: the program in it is not the release file")
 
 
+def check_user_msi(msi, programs, version, tmp):
+    n = numbers(version)
+    prop = {r["Property"]: r["Value"] for r in rows(msi, "Property")}
+    need(prop.get("UpgradeCode") == USER_UPGRADE_CODE, f"user msi: upgrade code is {prop.get('UpgradeCode')}")
+    need(prop.get("ProductName") == "foxsync" and prop.get("ProductVersion") == n["TRIPLE"], "user msi: name or version")
+    need(prop.get("ProductCode") == "{%s}" % n["USERPRODUCTCODE"], "user msi: the product code is not the one of this version")
+    need(prop.get("ALLUSERS", "") == "", "user msi: installs for all users")
+    need(prop.get("REBOOT") == "ReallySuppress", "user msi: a restart is not suppressed")
+    need("SERVER" in prop.get("SecureCustomProperties", "").split(";") and "SERVER" not in prop, "user msi: SERVER")
+    summary = run("msiinfo", "suminfo", msi)
+    need("Template: x64;1033" in summary, "user msi: not a 64-bit package")
+    # bit 8 of the word count: Windows asks for no administrator rights
+    words = re.search(r"Number of words: (\d+)|Source: (\d+)", summary)
+    need(bool(words) and int(words[1] or words[2]) & 8, "user msi: it may ask for administrator rights")
+
+    # what runs: the installed program, and nothing from a temporary folder or a script
+    actions = sorted((r["Action"], r["Type"], r["Source"], r["Target"]) for r in rows(msi, "CustomAction"))
+    need(actions == [
+        ("FindProgram", "51", "FOXSYNCPROGRAM", "[LocalAppDataFolder]foxsync\\foxsyncw.exe"),
+        ("KeepServer", "51", "SERVER", "[SAVEDSERVER]"),
+        ("OpenFoxsync", "210", "foxsyncw.exe", 'welcome "[OriginalDatabase]"'),
+        ("Quit", "114", "FOXSYNCPROGRAM", "quit"),
+        ("RemoveOwn", "3154", "foxsyncw.exe", "msi-remove"),
+        ("RepairOwn", "210", "foxsyncw.exe", "repair"),
+    ], f"user msi: custom actions are {actions}")
+    seq = {r["Action"]: (int(r["Sequence"]), r["Condition"]) for r in rows(msi, "InstallExecuteSequence")}
+    for name in ("Quit", "FindProgram"):
+        need(seq.get(name, (1 << 30, ""))[0] < seq.get("InstallValidate", (0, ""))[0] and seq.get(name, (0, ""))[1] == "NOT UPGRADINGPRODUCTCODE",
+             f"user msi: {name} comes after the check for files in use")
+    need(seq.get("InstallInitialize", (1 << 30, ""))[0] < seq.get("RemoveOwn", (0, ""))[0] < seq.get("RemoveFiles", (0, ""))[0]
+         and seq.get("RemoveOwn", (0, ""))[1] == 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', "user msi: when foxsync is asked to tidy up")
+    need(not [r for r in rows(msi, "Binary")], "user msi: it carries a Binary stream (code that could run)")
+    for t in ("ServiceInstall", "ServiceControl", "Environment", "IniFile"):
+        need(not rows(msi, t), f"user msi: the table {t} is not empty")
+    removed = [(r["Root"], r["Key"], r["Name"]) for r in rows(msi, "RemoveRegistry")]
+    need(removed == [("1", "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\foxsync", "-")],
+         f"user msi: what it removes from the registry is {removed}")
+
+    cond = sorted(r["Condition"] for r in rows(msi, "LaunchCondition"))
+    need(cond == sorted(["NOT WIX_DOWNGRADE_DETECTED", "Installed OR NOT NEWERFOXSYNC"]), f"user msi: launch conditions are {cond}")
+    search = {r["Signature"]: (r["FileName"], r["MinVersion"]) for r in rows(msi, "Signature")}
+    need(search.get("NewerProgram") == ("foxsyncw.exe", n["FILEVERSION"]), f"user msi: the search for a newer program is {search}")
+    need(("NewerProgram", "[LocalAppDataFolder]foxsync") in [(r["Signature_"], r["Path"]) for r in rows(msi, "DrLocator")], "user msi: where it looks")
+
+    comps = {r["Component"]: r for r in rows(msi, "Component")}
+    need({k: v["ComponentId"] for k, v in comps.items()} == USER_COMPONENTS, "user msi: the component ids changed")
+    dirs = {r["Directory"]: (r["Directory_Parent"], r["DefaultDir"]) for r in rows(msi, "Directory")}
+    need(dirs.get("INSTALLDIR") == ("LocalAppDataFolder", "foxsync"), "user msi: not installed in the person's own folder")
+
+    # only the person's own part of the registry, and no startup entry
+    reg = rows(msi, "Registry")
+    need(all(r["Root"] == "1" for r in reg), "user msi: it writes outside the person's own registry")
+    need(not [r for r in reg if "CurrentVersion\\Run" in r["Key"]], "user msi: it registers a startup entry")
+    link = [r["Value"] for r in reg if r["Key"].rstrip("\\") == "Software\\Classes\\foxsync\\shell\\open\\command"]
+    need(link == ['"[INSTALLDIR]foxsyncw.exe" link "%1"'], f"user msi: the foxsync:// link is {link}")
+    cuts = [(r["Directory_"], r["Name"], r["Target"], r["Arguments"]) for r in rows(msi, "Shortcut")]
+    need(cuts == [("ProgramMenuFolder", "foxsync", "[INSTALLDIR]foxsyncw.exe", "")], f"user msi: shortcuts are {cuts}")
+
+    files = {r["FileName"]: r for r in rows(msi, "File")}
+    need(sorted(files) == ["foxsync.exe", "foxsync.installed", "foxsyncw.exe"], f"user msi: files are {sorted(files)}")
+    out = os.path.join(tmp, "usermsi")
+    os.mkdir(out)
+    run("msiextract", "-C", out, msi)
+    found = {f: os.path.join(d, f) for d, _, names in os.walk(out) for f in names}
+    for name, program in programs.items():
+        need(files.get(name, {}).get("Version") == n["FILEVERSION"], f"user msi: {name} has no file version")
+        need(name in found and sha(found[name]) == sha(program), f"user msi: {name} is not the release file")
+
+
 def check_deb(deb, arch, program, version, tmp):
     n = numbers(version)
     what = f"deb {arch}"
@@ -204,7 +283,7 @@ def check_deb(deb, arch, program, version, tmp):
 
 def check_list(release, packages, version, pub, tmp):
     n = numbers(version)
-    names = ([] if LINUX_ONLY else [f"foxsync-{version}.msi"]) + [f"foxsync_{version}_{a}.deb" for a in ARCHES]
+    names = ([] if LINUX_ONLY else [f"foxsync-{version}.msi", f"foxsync-all-users-{version}.msi"]) + [f"foxsync_{version}_{a}.deb" for a in ARCHES]
     raw = open(os.path.join(packages, "installers.json"), "rb").read()
     sig = os.path.join(tmp, "sig.bin")
     open(sig, "wb").write(base64.b64decode(open(os.path.join(packages, "installers.json.sig")).read()))
@@ -218,7 +297,8 @@ def check_list(release, packages, version, pub, tmp):
     for name, e in m.get("files", {}).items():
         p = os.path.join(packages, name)
         need(os.path.isfile(p) and e.get("sha256") == sha(p) and e.get("size") == os.path.getsize(p), f"installers.json: {name} does not match the file")
-        want = "{%s}" % n["PRODUCTCODE"] if name.endswith(".msi") else None
+        code = n["PRODUCTCODE" if "-all-users-" in name else "USERPRODUCTCODE"]
+        want = "{%s}" % code if name.endswith(".msi") else None
         need(e.get("product_code") == want, f"installers.json: product code of {name}")
     # released agents refuse a whole manifest with a name they do not know: none of these may ever be in one
     source = open(os.path.join(ROOT, "agent/internal/release/release.go")).read()
@@ -240,8 +320,12 @@ def main():
     release, packages, version, pub = sys.argv[1:]
     with tempfile.TemporaryDirectory() as tmp:
         for step in (
-            *([] if LINUX_ONLY else [lambda: check_msi(os.path.join(packages, f"foxsync-{version}.msi"),
-                                                       os.path.join(release, "foxsyncw-windows-amd64.exe"), version, tmp)]),
+            *([] if LINUX_ONLY else [
+                lambda: check_msi(os.path.join(packages, f"foxsync-all-users-{version}.msi"),
+                                  os.path.join(release, "foxsyncw-windows-amd64.exe"), version, tmp),
+                lambda: check_user_msi(os.path.join(packages, f"foxsync-{version}.msi"),
+                                       {x: os.path.join(release, x.replace(".exe", "-windows-amd64.exe")) for x in ("foxsync.exe", "foxsyncw.exe")},
+                                       version, tmp)]),
             *[lambda a=a, s=s: check_deb(os.path.join(packages, f"foxsync_{version}_{a}.deb"), a,
                                          os.path.join(release, "foxsync-linux-" + s), version, tmp) for a, s in ARCHES.items()],
             lambda: check_list(release, packages, version, pub, tmp),

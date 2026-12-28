@@ -100,3 +100,11 @@ func listeningInodes(port int) map[string]bool {
 	}
 	return out
 }
+
+// installerMoved: Windows Installer renames a running program to <drive>:\Config.Msi\<name>.rbf when it installs over
+// it, and the process is then reported under that name. Only Windows Installer writes in that folder. A server from
+// before an upgrade is still this person's foxsync, and has to be closed.
+func installerMoved(img string) bool {
+	p := strings.ToLower(img)
+	return len(p) > 3 && p[1] == ':' && strings.HasPrefix(p[2:], `\config.msi\`) && strings.HasSuffix(p, ".rbf") && strings.Count(p, `\`) == 2
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A release without Windows programs (DESIGN section 107), made by release.sh --linux-only with a THROWAWAY key in a copy
-# of the tree: b.3 has both systems, b.4 is Linux only. A real older Linux program takes b.4; a Windows user agent and
-# install.ps1 get b.3. Needs wixl and msitools (for b.3).
+# of the tree: b.3 has both systems, b.4 is Linux only. A real older Linux program takes b.4; a Windows user agent gets
+# b.3. Needs wixl and msitools (for b.3).
 set -u
 H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENT="$(cd "$H/.." && pwd)"
@@ -50,10 +50,8 @@ for ua in "$(winua 0.13.0-b.1)" "$(winua $B3)" "foxsync-install (windows)"; do
   as "$ua" /agent/manifest.json.sig > $SCR/win.sig; as "$ua" /agent/manifest.json > $SCR/win.json
   check "...and its signature is b.3's" bash -c "openssl base64 -d -A -in <(tr -d '\n' < $SCR/win.sig) -out $SCR/sig.bin && openssl pkeyutl -verify -rawin -pubin -inkey $RELD/pub.pem -in $SCR/win.json -sigfile $SCR/sig.bin"
 done
-as "$(winua $B3)" /install.ps1 > $SCR/install.ps1
-check "install.ps1 says it is Windows, so it gets b.3" grep -q "User-Agent', 'foxsync-install (windows)'" $SCR/install.ps1
 info=$(curl -sS "$SERVER/agent/setup/info.json")
-check "the installers: the .deb of b.4, the MSI of b.3" bash -c "printf '%s' '$info' | grep -q '\"windows_version\":\"$B3\"' && printf '%s' '$info' | grep -q 'foxsync-$B3.msi' && printf '%s' '$info' | grep -q 'foxsync_${B4}_amd64.deb'"
+check "the installers: the .deb of b.4, the MSI of b.3" bash -c "printf '%s' '$info' | grep -q '\"windows_version\":\"$B3\"' && printf '%s' '$info' | grep -q 'foxsync-setup-' && printf '%s' '$info' | grep -q 'foxsync_${B4}_amd64.deb'"
 check "windows.msi downloads b.3's file" test "$(curl -sSf $SERVER/agent/setup/windows.msi | sha256sum)" = "$(curl -sSf $SERVER/agent/$B3/foxsync-$B3.msi | sha256sum)"
 
 echo "##### a real older Linux program"

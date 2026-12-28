@@ -10,14 +10,14 @@ export function guessOS(ua: string = typeof navigator === "undefined" ? "" : nav
 }
 
 /**
- * How foxsync gets onto a computer (DESIGN section 102.6): a file to download and a button that connects, with the
- * terminal command behind a closed line. A server without installers shows the command alone, as before.
+ * How foxsync gets onto a computer (DESIGN sections 102.6, 120): a file to download and a button that connects. Windows
+ * has the installer only; Linux also has the terminal command behind a closed line.
  */
 export function InstallCommands({ origin }: { origin: string }) {
   const q = useInstallers();
   if (q.loading && q.data === undefined) return <Loading />;
   const i = q.data;
-  if (!i || !(i.files["windows.exe"] || i.files["linux-amd64.deb"]))
+  if (!i || !(i.files["windows.msi"] || i.files["linux-amd64.deb"]))
     return (
       <div class="install" data-testid="install">
         <Terminal origin={origin} />
@@ -26,16 +26,12 @@ export function InstallCommands({ origin }: { origin: string }) {
   return (
     <div class="install" data-testid="install">
       <Download i={i} origin={origin} />
-      <details style="margin-top:var(--s4)">
-        <summary>Use a terminal instead</summary>
-        <Terminal origin={origin} />
-      </details>
     </div>
   );
 }
 
 function Download({ i, origin }: { i: Installers; origin: string }) {
-  const can = { windows: !!i.files["windows.exe"], linux: !!i.files["linux-amd64.deb"] };
+  const can = { windows: !!i.files["windows.msi"], linux: !!i.files["linux-amd64.deb"] };
   const guess = guessOS();
   const [os, setOS] = useState<InstallOS>(can[guess] ? guess : can.windows ? "windows" : "linux");
   const other: InstallOS = os === "windows" ? "linux" : "windows";
@@ -43,7 +39,7 @@ function Download({ i, origin }: { i: Installers; origin: string }) {
   return (
     <div data-testid="download" data-os={os}>
       <p class="row">
-        <a class="btn primary big" data-testid="download-main" href={installerUrl(os === "windows" ? "windows.exe" : "linux-amd64.deb")}>
+        <a class="btn primary big" data-testid="download-main" href={installerUrl(os === "windows" ? "windows.msi" : "linux-amd64.deb")}>
           {os === "windows" ? "Download foxsync for Windows" : "Download foxsync for Linux"}
         </a>
         {can[other] && (
@@ -54,7 +50,7 @@ function Download({ i, origin }: { i: Installers; origin: string }) {
       </p>
       {os === "windows" ? (
         <p class="small" data-testid="publisher">
-          Open the file. Windows says it does not know the publisher (“Windows protected your PC”): choose <strong>More info</strong>, then <strong>Run anyway</strong>. If there is no such button, ask your administrator.
+          Open the file; it installs foxsync for your own account. This is a test version and is not code-signed, so Windows may show “Windows protected your PC” or name the publisher as unknown. Whether to run it is your decision: if you are not sure where it comes from, do not.
         </p>
       ) : (
         <>
@@ -69,6 +65,12 @@ function Download({ i, origin }: { i: Installers; origin: string }) {
             </p>
           )}
         </>
+      )}
+      {os === "linux" && (
+        <details style="margin-top:var(--s4)">
+          <summary>Use a terminal instead</summary>
+          <Terminal origin={origin} />
+        </details>
       )}
       {link && (
         <>
@@ -85,48 +87,17 @@ function Download({ i, origin }: { i: Installers; origin: string }) {
   );
 }
 
-/** The command for Linux or Windows, with a switch between the two. */
+/** The command for Linux. Windows has no command: its installer is a file to open. */
 function Terminal({ origin }: { origin: string }) {
-  const [os, setOS] = useState<InstallOS>(guessOS());
   return (
     <div style="margin-top:var(--s3)">
-      <div class="tabs" role="tablist" aria-label="System of the new computer">
-        {(
-          [
-            ["linux", "Linux"],
-            ["windows", "Windows"],
-          ] as [InstallOS, string][]
-        ).map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={os === k} data-testid={"install-" + k} onClick={() => setOS(k)}>
-            {label}
-          </button>
-        ))}
-      </div>
-      {os === "linux" ? (
-        <>
-          <ol class="how small">
-            <li>Press Copy.</li>
-            <li>Open the program called <strong>Terminal</strong>.</li>
-            <li>Press Ctrl+Shift+V, then Enter. foxsync opens by itself.</li>
-          </ol>
-          <CommandBox cmd={`curl -fsSL ${origin}/install.sh | sh`} what="install command" />
-        </>
-      ) : (
-        <>
-          <ol class="how small">
-            <li>Press Copy.</li>
-            <li>
-              Open the Start menu, type <strong>PowerShell</strong> and press Enter.
-            </li>
-            <li>Press Ctrl+V, then Enter. foxsync opens by itself.</li>
-          </ol>
-          <CommandBox cmd={`irm ${origin}/install.ps1 | iex`} what="install command" />
-          <p class="small muted">
-            Installs foxsync for your Windows user (Windows 10 or 11, 64-bit), starts it when you sign in and adds a Start
-            menu shortcut. foxsync is not code-signed yet, so Windows may name the publisher as unknown.
-          </p>
-        </>
-      )}
+      <ol class="how small">
+        <li>Press Copy.</li>
+        <li>Open the program called <strong>Terminal</strong>.</li>
+        <li>Press Ctrl+Shift+V, then Enter. foxsync opens by itself.</li>
+      </ol>
+      <CommandBox cmd={`curl -fsSL ${origin}/install.sh | sh`} what="install command" />
+      <p class="small muted">For Windows this server has an installer to download, when its release was built with one.</p>
     </div>
   );
 }
