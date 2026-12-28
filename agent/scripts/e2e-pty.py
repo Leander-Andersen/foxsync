@@ -109,6 +109,10 @@ else:  # share
     if expect(r"Key confirmed", 60): ok("the right code confirms the key")
     else: bad("the right code confirms the key")
 
+# then the privacy notice (design section 113): Enter leaves it for later, and enroll ends
+if expect(r"Type y once you have read it, or press Enter to do that later: ", 60): ok("the privacy notice is shown with its address")
+else: bad("the privacy notice is shown (output: " + buf[-300:] + ")")
+send("\n")
 try:
     rc = p.wait(timeout=30)
 except subprocess.TimeoutExpired:
