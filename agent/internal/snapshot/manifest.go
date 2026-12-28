@@ -35,16 +35,21 @@ import (
 // that does not know the family refuses it as an unsupported version instead of writing Chromium files into a
 // Firefox profile.
 const (
-	ManifestVersion       = 2
-	ManifestVersionChrome = 3
-	MinManifestVersion    = 1
-	FamChromium           = "chromium"
+	ManifestVersion          = 2
+	ManifestVersionChrome    = 3
+	ManifestVersionChromeAll = 4
+	MinManifestVersion       = 1
+	FamChromium              = "chromium"
 )
 
+// Version 4 (0.14.0, DESIGN section 118) is what a Chromium layer is written as since settings travel by a block list:
+// an agent with the earlier short list refuses it, so it cannot take the settings it does not know for removed ones.
+// Version 3 is still read.
+//
 // VersionFor is the manifest version a writer produces for a layer of the given browser family ("" = Firefox family).
 func VersionFor(fam string) int {
 	if fam == FamChromium {
-		return ManifestVersionChrome
+		return ManifestVersionChromeAll
 	}
 	return ManifestVersion
 }
@@ -228,17 +233,17 @@ func ParseManifest(b []byte) (*Manifest, error) {
 	var ver struct { // read first: the rest of a newer format may not decode at all
 		V int `json:"v"`
 	}
-	if err := json.Unmarshal(b, &ver); err == nil && ver.V > ManifestVersionChrome {
+	if err := json.Unmarshal(b, &ver); err == nil && ver.V > ManifestVersionChromeAll {
 		return nil, &NewerFormatError{V: ver.V}
 	}
 	var m Manifest
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, fmt.Errorf("manifest: %w", err)
 	}
-	if m.V < MinManifestVersion || m.V > ManifestVersionChrome {
+	if m.V < MinManifestVersion || m.V > ManifestVersionChromeAll {
 		return nil, fmt.Errorf("manifest: unsupported version %d", m.V)
 	}
-	if (m.Fam != "" && m.Fam != FamChromium) || (m.V == ManifestVersionChrome) != (m.Fam == FamChromium) {
+	if (m.Fam != "" && m.Fam != FamChromium) || (m.V >= ManifestVersionChrome) != (m.Fam == FamChromium) {
 		return nil, errors.New("manifest: unknown browser family")
 	}
 	if m.Gen < 0 || m.CreatedAt < 0 {

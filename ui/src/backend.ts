@@ -1,3 +1,4 @@
+import type { OwnDeletion } from "./types";
 import type {
   AwaitingDevice,
   EnrollPreview,
@@ -30,6 +31,7 @@ import type {
   SyncSettings,
   UiConfig,
   UpdateInfo,
+  RepairPoint,
 } from "./types";
 import { friendlyError } from "./errors";
 import { adminApi, type AdminApi } from "./adminapi";
@@ -162,6 +164,35 @@ export interface Backend {
   /** account-wide sync settings (push / check intervals, pause), the same values in both modes */
   settings(): Promise<SyncSettings>;
   setSettings(patch: Record<string, unknown>): Promise<SyncSettings>;
+  /** the privacy notice (design section 113): the current version and the one this account says it has read */
+  privacy(): Promise<PrivacyState>;
+  privacySeen(version: number): Promise<PrivacyState>;
+  /** everything the server holds about the account, as a file */
+  exportData(): Promise<Blob>;
+  /** deleting one's own account (design section 117): website only; null in the local app */
+  ownDeletion(): Promise<OwnDeletion | null>;
+  /** mails the signed-in person the code that deleting asks for */
+  sendDeletionCode(): Promise<unknown>;
+  deleteOwnAccount(confirm: string, code: string): Promise<unknown>;
+  selfDeletion(): Promise<{ allowed: boolean; mail: boolean }>;
+  setSelfDeletion(allowed: boolean): Promise<{ allowed: boolean; mail: boolean }>;
+  /** who is responsible for the server (administrators, website) */
+  privacyAdmin(): Promise<PrivacyWho>;
+  setPrivacyAdmin(who: PrivacyWho): Promise<PrivacyWho>;
+}
+
+export interface PrivacyState {
+  version: number;
+  seen: number | null;
+  seen_at?: number | null;
+  url: string;
+}
+export interface PrivacyWho {
+  name: string;
+  contact: string;
+  address: string;
+  country: string;
+  set: boolean;
 }
 
 export interface ConnectInfo {
@@ -237,6 +268,8 @@ export interface LocalBackend extends Backend {
   unreadableBrowsers(): Promise<{ browser: string; why: string }[]>;
   createProfile(family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
   copyProfile(logicalId: string, family: string, name: string, root?: string, onProgress?: (j: JobState) => void): Promise<NewProfileResult>;
+  setStoreAuto(path: string, on: boolean): Promise<unknown>;
+  setOtherHistory(path: string, on: boolean): Promise<unknown>;
   deleteProfile(path: string, confirm: string, onProgress?: (j: JobState) => void, alsoServer?: boolean): Promise<DeleteProfileResult>;
   /** end this computer's own pause (CLI: foxsync resume) */
   resume(): Promise<void>;
@@ -278,7 +311,9 @@ export interface LocalBackend extends Backend {
   /** same as `foxsync install-service`: installs the automatic background service and starts it */
   enableBackgroundSync(): Promise<void>;
   health(): Promise<LocalHealth>;
-  repair(onProgress?: (j: JobState) => void): Promise<LocalHealth>;
+  /** on Linux and macOS the answer also says what each point came to (`points`) */
+  repair(onProgress?: (j: JobState) => void): Promise<LocalHealth & { points?: RepairPoint[] }>;
+  computer(): Promise<{ installed: boolean; package: boolean }>;
   setupRemoteProfiles(): Promise<{ id: string; name: string; family?: string; browser?: string }[]>;
   setupSync(items: SetupItem[], onProgress?: (j: JobState) => void): Promise<{ items: SetupItemResult[] }>;
   /** the agent-side "Add to browser" queue (survives a page reload; CLI: foxsync variant create) */
@@ -345,6 +380,20 @@ export function makeRemote(): RemoteBackend {
       return (await http<{ sync_requested_at: number }>("POST", "api/sync-request")).sync_requested_at;
     },
     settings: () => get<SyncSettings>("api/settings"),
+    privacy: () => get<PrivacyState>("api/privacy"),
+    privacySeen: (version) => http<PrivacyState>("POST", "api/privacy/seen", { version }),
+    async exportData() {
+      const r = await fetch("api/export", { credentials: "same-origin", cache: "no-store" });
+      if (!r.ok) throw new Error("The server did not make the file. Try again.");
+      return r.blob();
+    },
+    ownDeletion: () => get<OwnDeletion>("api/account/deletion"),
+    sendDeletionCode: () => http<unknown>("POST", "api/account/delete-code", {}),
+    deleteOwnAccount: (confirm, code) => http<unknown>("POST", "api/account/delete", { confirm, code }),
+    selfDeletion: () => get<{ allowed: boolean; mail: boolean }>("api/admin/self-delete"),
+    setSelfDeletion: (allowed) => http<{ allowed: boolean; mail: boolean }>("PUT", "api/admin/self-delete", { allowed }),
+    privacyAdmin: () => get<PrivacyWho>("api/admin/privacy"),
+    setPrivacyAdmin: (w) => http<PrivacyWho>("PUT", "api/admin/privacy", { name: w.name, contact: w.contact, address: w.address, country: w.country }),
     setSettings: (patch) => http<SyncSettings>("PUT", "api/settings", patch),
   };
 }
@@ -371,6 +420,20 @@ export function makeLocal(): LocalBackend {
       const [r, k, st] = await Promise.all([g<{ remote: Overview; local?: LocalMapping[] | null; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null), g<LocalStatus>("status").catch(() => null)]);
       return { ...r.remote, paused: !!st?.paused, account_paused: !!st?.account_paused, device_id: st?.device_id, notices: st?.notices ?? [], enrollments: [], local: r.local ?? [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
     },
+    privacy: () => g<PrivacyState>("privacy"),
+    privacySeen: (version) => p<PrivacyState>("privacy/seen", { version }),
+    async exportData() {
+      const r = await fetch("/local-api/export", { headers: { authorization: "Bearer " + token() }, cache: "no-store", credentials: "same-origin" });
+      if (!r.ok) throw new Error("The server did not make the file. Try again.");
+      return r.blob();
+    },
+    ownDeletion: () => Promise.resolve(null),
+    sendDeletionCode: () => Promise.reject(new Error("Delete your account on the website of your server.")),
+    deleteOwnAccount: () => Promise.reject(new Error("Delete your account on the website of your server.")),
+    selfDeletion: () => Promise.reject(new Error("This is set on the website of your server.")),
+    setSelfDeletion: () => Promise.reject(new Error("This is set on the website of your server.")),
+    privacyAdmin: () => Promise.reject(new Error("This is set on the website of your server.")),
+    setPrivacyAdmin: () => Promise.reject(new Error("This is set on the website of your server.")),
     settings: () => g<SyncSettings>("settings"),
     setSettings: (patch) => {
       // the local API takes numbers and booleans as they are and resets as a list (JSON null means "not mentioned" there)
@@ -383,6 +446,8 @@ export function makeLocal(): LocalBackend {
     },
     profileRoots: () => g<Record<Family, string[]>>("profile-roots"),
     unreadableBrowsers: () => g<{ browser: string; why: string }[]>("unreadable-browsers"),
+    setOtherHistory: (path, on) => job<Record<string, never>>("profiles/other-history", { path, on }),
+    setStoreAuto: (path, on) => job<Record<string, never>>("profiles/store-auto", { path, on }),
     createProfile: (family, name, root, onProgress) => job<NewProfileResult>("profiles/create", { family, name, root: root ?? "" }, onProgress),
     copyProfile: (logicalId, family, name, root, onProgress) => job<NewProfileResult>("profiles/copy", { logical_id: logicalId, family, name, root: root ?? "" }, onProgress),
     deleteProfile: (path, confirm, onProgress, alsoServer) => job<DeleteProfileResult>("profiles/delete", { path, confirm, also_server: !!alsoServer }, onProgress),
@@ -405,7 +470,7 @@ export function makeLocal(): LocalBackend {
     setDeviceAutoUpdate: (mode) => job<SyncSettings>("settings/device-auto-update", { mode }),
     setTrashDays: (days) => job<SyncSettings>("settings/trash-days", { days }),
     health: () => g<LocalHealth>("health"),
-    repair: (onProgress) => job<LocalHealth>("repair", {}, onProgress),
+    repair: (onProgress) => job<LocalHealth & { points?: RepairPoint[] }>("repair", {}, onProgress),
     async installUpdate() {
       return (await job<{ output: string[] }>("update/install", {})).output;
     },
@@ -479,6 +544,7 @@ export function makeLocal(): LocalBackend {
     async setupFinish() {
       await p("setup/finish", {});
     },
+    computer: () => g<{ installed: boolean; package: boolean }>("computer"),
     connectInfo: (server, bad) => g<ConnectInfo>("connect-to?server=" + encodeURIComponent(server) + (bad ? "&bad=1" : "")),
     async connectInstall(server, onProgress) {
       await job("connect-to/install", { server }, onProgress);

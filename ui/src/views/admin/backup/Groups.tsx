@@ -7,6 +7,7 @@ import { go, toast, useAsync, useRoute } from "../../../store";
 import { Dialog, Empty, ErrorBox, Loading, PageHead, Spinner } from "../../../ui";
 import { Pending, Review, RuleFields, adm, parseRules, ruleText, type RuleText } from "./shared";
 import { GIB, rulesSentence } from "./words";
+import { StorageBar } from "../StorageBar";
 
 const LIST = "/admin/backup/groups";
 const members = (g: Group) => `${plural(g.accounts, "account")}, ${plural(g.profiles, "profile")}`;
@@ -131,6 +132,43 @@ function NewGroup() {
   );
 }
 
+/** The group's storage: one colour per account, the largest first. */
+function GroupStorageCard({ g }: { g: Group }) {
+  const q = useAsync(() => adm().groupStorage(g.id), [g.id, g.accounts, g.profiles]);
+  if (q.error) return <ErrorBox error={q.error} retry={q.reload} what="Could not load the storage" />;
+  if (!q.data) return <Loading what="Counting the storage…" />;
+  const rows = [
+    ...q.data.accounts.map((a) => ({ key: a.id, label: a.name, bytes: a.bytes, href: `#/admin/accounts/${a.id}` })),
+    ...q.data.profiles.map((p) => ({ key: p.id, label: `${p.name} (${p.account_name})`, bytes: p.bytes, href: `#/admin/accounts/${p.account_id}/${p.id}` })),
+  ].sort((a, b) => b.bytes - a.bytes || a.label.localeCompare(b.label));
+  if (rows.length === 0) return null;
+  const top = rows.slice(0, 5);
+  const others = rows.slice(5).reduce((n, r) => n + r.bytes, 0);
+  const color = (i: number) => String(i + 1);
+  const segments = top.map((r, i) => ({ key: r.key, label: r.label, bytes: r.bytes, color: color(i) }));
+  if (rows.length > 5) segments.push({ key: "others", label: `${rows.length - 5} more`, bytes: others, color: "other" });
+  return (
+    <section class="card pad storage-card" data-testid="storage-group">
+      <h2>Storage</h2>
+      <p class="storage-head">
+        <strong>{bytes(rows.reduce((n, r) => n + r.bytes, 0))}</strong> used by this group
+      </p>
+      <StorageBar segs={segments} title={`Storage of the group ${g.name}`} />
+      <ul class="srows">
+        {rows.map((r, i) => (
+          <li key={r.key} data-testid="storage-member">
+            <a href={r.href}>
+              <span class="name">{r.label}</span>
+              <span class="size">{bytes(r.bytes)}</span>
+              <StorageBar small segs={[{ key: r.key, label: r.label, bytes: r.bytes, color: i < 5 ? color(i) : "other" }]} scale={Math.max(1, rows[0]!.bytes)} title={r.label} />
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function GroupPage({ id }: { id: string }) {
   const q = useAsync(() => adm().group(id), [id]);
   const [tick, setTick] = useState(0);
@@ -155,6 +193,7 @@ function GroupPage({ id }: { id: string }) {
       {q.data && !q.error && (
         <>
           <Settings key={q.data.version} g={q.data} onSaved={changed} />
+          <GroupStorageCard key={"s" + tick} g={q.data} />
           <Members key={"a" + tick} g={q.data} kind="accounts" onChanged={changed} />
           <Members key={"p" + tick} g={q.data} kind="profiles" onChanged={changed} />
           <Delete g={q.data} />

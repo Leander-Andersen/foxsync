@@ -267,6 +267,7 @@ const CASES: Record<string, Case[]> = {
   [`PUT ${A}/diag`]: [async () => ({ path: "diag", json: { on: ++seq % 2 === 0 } })],
   [`PUT ${A}/retention`]: [retention],
   [`POST ${A}/accounts/:id/cleanup`]: [async () => ({ path: `accounts/${(await person()).id}/cleanup`, json: {} })],
+  [`POST /api/admin/accounts/:id/cleanup`]: [async () => ({ path: `accounts/${(await person()).id}/cleanup`, json: {} })],
   [`POST ${A}/backup/groups`]: [async () => ({ path: "backup/groups", json: newGroup() })],
   [`PUT ${A}/backup/groups/:id`]: [
     async () => {
@@ -307,6 +308,9 @@ const CASES: Record<string, Case[]> = {
   [`DELETE /api/admin/update-target`]: [targetClear],
   [`PUT ${A}/update-channel`]: [channel],
   [`PUT /api/admin/update-channel`]: [channel],
+  [`PUT ${A}/privacy`]: [async () => ({ path: "privacy", json: { name: "Alice", contact: "privacy@example.org" } })],
+  [`PUT ${A}/self-delete`]: [async () => ({ path: "self-delete", json: { allowed: false } })],
+  [`PUT /api/admin/self-delete`]: [async () => ({ path: "self-delete", json: { allowed: false } })],
   [`PUT ${A}/min-main-version`]: [
     async () => ({ path: "min-main-version", json: { version: await release() } }),
     async () => ({ path: "min-main-version", json: { version: null } }),

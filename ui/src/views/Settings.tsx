@@ -8,6 +8,7 @@ import { backend, isAdmin, isLocal, local, refresh, toast, useAsync, useOverview
 import type { DeviceAutoUpdate, LocalStatus, SetupState, UpdateInfo, Usage } from "../types";
 import type { SyncSettings } from "../types";
 import { Banner, Chip, CopyButton, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, useAction } from "../ui";
+import { PrivacyCard } from "./privacy";
 import { safeApproveUrl } from "./Setup";
 import { Uninstall } from "./Uninstall";
 import { HealthSettings } from "./health";
@@ -397,6 +398,8 @@ export function Settings({ status }: { status: LocalStatus | null }) {
 
         {status && <SyncLog />}
       </details>
+
+      <PrivacyCard />
     </>
   );
 }

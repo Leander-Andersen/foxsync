@@ -57,6 +57,9 @@ const (
 var Codes = []string{ProgramMissing, ProgramMismatch, SignedOut, UpdateRequired, SyncStopped, NoKey, ServerUnreachable,
 	SyncFailing, UpdateFailed, UpdateWaiting, AutostartOff, QuotaFull, Paused, ProfileConflict, ProfileUnsent, ProfileBrowserOpen}
 
+// SwitchedOff is the why of SyncStopped when the person turned the background sync off.
+const SwitchedOff = "switched_off"
+
 func levelOf(code string) Level {
 	switch code {
 	case ProgramMissing, ProgramMismatch, SyncStopped, SignedOut, UpdateRequired:
@@ -165,7 +168,9 @@ func Check(env Env) Report {
 	optOut := service.OptOut(st.Env, "service")
 	switch {
 	case !running && optOut:
-		add(SyncStopped, "", 0, "Background sync is turned off.", "Turn it on under Settings.", "")
+		// the person's own doing: said, but not a fault
+		add(SyncStopped, SwitchedOff, 0, "Background sync is turned off, so this computer does not sync by itself.", "Turn it on under Settings.", "")
+		rep.Problems[len(rep.Problems)-1].Level = Attention
 	case !running:
 		add(SyncStopped, "", 0, "Background sync is not running.", "Repair starts it.", ActRepair)
 	}

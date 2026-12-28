@@ -5,7 +5,7 @@
  * Agents and install scripts check a download against the signed sha256 themselves; a browser does not. So the Worker
  * does it: the last piece of a file is only sent once the hash of what went out equals the signed one.
  */
-import { resolveLatest, signedBytes } from "./agent";
+import { resolveLatest, signed } from "./agent";
 import { VERSION_RE, type System } from "./target";
 import { HttpError, json } from "./util";
 
@@ -42,7 +42,7 @@ interface Release {
 type Signed = { kind?: unknown; version?: unknown; files?: Record<string, { size?: unknown; sha256?: unknown; product_code?: unknown }> };
 
 async function signedJson(env: Env, key: string): Promise<Signed> {
-  const bytes = await signedBytes(env, key);
+  const bytes = (await signed(env, key))?.data;
   if (!bytes) {
     console.error("installer_list_unverified", key);
     throw new HttpError(503, "release_unverified");

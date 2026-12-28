@@ -194,6 +194,11 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 	if seen != nil {
 		seen.locked = st.DeferredPaths()
 	}
+	if f := st.Files["History"]; f != nil && isChromium(m) {
+		if err := e.noteVisits(m, f.StagePath); err != nil {
+			e.warnf("the record of this profile's visits could not be kept: %v", err)
+		}
+	}
 	if err := e.placesStartedOver(ctx, m, st); err != nil {
 		return nil, err
 	}
@@ -231,12 +236,18 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 		return results, &ConflictError{Layers: conflicts}
 	}
 	e.recordIndex(m, st, results)
+	if isChromium(m) {
+		e.commitHistory(m, st)
+	}
 	e.applyMerged(ctx, m, results)
 	for _, r := range results {
 		if r.Status == StPushed || r.Status == StMerged {
 			_ = e.St.SetTime("push", m.Key(), time.Now().UnixMilli())
 			break
 		}
+	}
+	if isChromium(m) {
+		e.commitStore(m, st)
 	}
 	return results, nil
 }
@@ -563,7 +574,8 @@ func isNotice(w string) bool { return isContainerNotice(w) || strings.HasPrefix(
 
 func onlyHistory(l layerSpec, man *snapshot.Manifest) bool {
 	_, ok := man.Files["History"]
-	return l.Target != policy.Common && man.Fam == snapshot.FamChromium && ok && len(man.Files) == 1 && len(man.Prefs) == 0
+	// Its settings merge without a base too: of two different values the synced one is taken (merge.prefs).
+	return l.Target != policy.Common && man.Fam == snapshot.FamChromium && ok && len(man.Files) == 1
 }
 
 // carryBase fills man with what comes from the base instead of the profile. A push, "use this computer's copy" and
@@ -583,6 +595,14 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 		man.SkipFile = func(rel string) bool { return snapshot.Unsynced(e.Pol, rel) }
 	}
 	e.carryHeld(m, l, man, baseM)
+	if l.Target == policy.Common && man.Fam == snapshot.FamChromium {
+		e.storeSet(m, st, man, baseM)
+		snapshot.CarrySites(man, baseM)
+		e.historySet(m, st, man, baseM)
+	}
+	if man.Fam == snapshot.FamChromium {
+		st.CarryChromiumPrefs(man, baseM, l.Target)
+	}
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)
 }

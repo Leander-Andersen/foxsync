@@ -322,6 +322,16 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
         "UPDATE accounts SET primary_key_id = (SELECT primary_key_id FROM accounts WHERE id = ?2) WHERE id = ?1 AND primary_key_id IS NULL",
       )
       .bind(target, source),
+    // what the source had noted about itself is the target's now (design section 117)
+    ...["former_addresses", "former_accounts", "former_computers"].map((c) =>
+      db
+        .prepare(
+          `UPDATE accounts SET ${c} = (SELECT json_group_array(value) FROM (SELECT value FROM json_each(COALESCE(accounts.${c}, '[]'))
+             UNION SELECT j.value FROM accounts s, json_each(s.${c}) j WHERE s.id = ?2))
+            WHERE id = ?1 AND EXISTS (SELECT 1 FROM accounts s WHERE s.id = ?2 AND s.${c} IS NOT NULL)`,
+        )
+        .bind(target, source),
+    ),
     db.prepare("DELETE FROM accounts WHERE id = ?1").bind(source),
     ...kept.stmts,
     recomputeAccountStmt(env, target), // the target now owns the source's blobs too

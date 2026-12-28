@@ -87,7 +87,15 @@ export interface LocalProblem {
   text: string;
   fix: string;
   action?: "repair" | "retry_update" | "retry_sync";
+  why?: string;
 }
+/** One thing Repair looked at (Linux and macOS). */
+export interface RepairPoint {
+  name: string;
+  result: "fine" | "fixed" | "failed";
+  text: string;
+}
+
 export interface LocalHealth {
   level: "ok" | "attention" | "broken";
   problems: LocalProblem[];
@@ -309,6 +317,21 @@ export interface SetupItemResult {
   code?: string;
   detail?: string;
 }
+export interface StoreItem {
+  id: string;
+  kind: "extension" | "theme" | "edge";
+  /** as the browser showed it where it was added; empty = not known */
+  name: string;
+  state: "installed" | "waiting" | "by-hand";
+  link: string;
+  why?: string;
+}
+export interface StoreStatus {
+  auto: boolean;
+  note?: string;
+  items: StoreItem[];
+}
+
 export interface LocalProfile {
   family: Family;
   root: string;
@@ -322,6 +345,12 @@ export interface LocalProfile {
   legacy?: boolean;
   /** a profile-looking folder that neither profiles.ini nor a Profile Groups store lists */
   unregistered?: boolean;
+  /** why foxsync offers no Delete for it (Chrome family) */
+  no_delete?: string;
+  /** extensions from a browser's store (linked Chrome-family profiles on Linux) */
+  store?: StoreStatus;
+  /** adding the history of the other Chrome-family browsers (linked Chrome-family profiles) */
+  other_history?: { on: boolean; note?: string };
   /** listed in profiles.ini only, while the browser has a Profile Groups store: its profile switcher does not show it */
   not_in_switcher?: boolean;
   in_use: boolean;
@@ -637,4 +666,19 @@ export interface PurgeTrashResult {
   deleted: number;
   bytes: number;
   note?: string;
+}
+
+export interface OwnDeletion {
+  allowed: boolean;
+  /** allowed, but no code can be mailed */
+  no_mail?: boolean;
+  /** not allowed: how to reach whoever is responsible, if said */
+  contact?: string;
+  /** one of these is typed to confirm */
+  emails?: string[];
+  refused?: "bootstrap_admin" | "last_admin" | "start_over_running" | "own_account" | null;
+  devices?: number;
+  profiles?: number;
+  versions?: number;
+  bytes?: number;
 }

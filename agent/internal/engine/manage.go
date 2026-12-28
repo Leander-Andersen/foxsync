@@ -46,7 +46,7 @@ func (e *Engine) KnownRoot(family, root string) (string, error) {
 // ProfileRoots lists, for the GUI, the roots a new profile of the family can go to.
 func (e *Engine) ProfileRoots(family string) []string {
 	var out []string
-	for _, r := range discover.DefaultRoots(e.St.Env.Home, e.Cfg.ExtraRoots) {
+	for _, r := range discover.NewProfileRoots(e.St.Env.Home, e.Cfg.ExtraRoots) {
 		if r.Family != family {
 			continue
 		}
@@ -411,6 +411,7 @@ type DeleteResult struct {
 // (or any profile of its folder) open, for profiles that belong to a Profile Group, for folders outside the
 // browser's own profile folder, and when confirmName is given and differs from the profile's name.
 func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*DeleteResult, error) {
+	e.FinishChromiumDeletes()
 	ps, err := e.LocalProfiles()
 	if err != nil {
 		return nil, err
@@ -424,6 +425,9 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 	}
 	if !p.Exists {
 		return nil, fmt.Errorf("the folder %s does not exist", p.Path)
+	}
+	if why := ChromiumKeepReason(*p, ps); why != "" {
+		return nil, errors.New(why)
 	}
 	clean := filepath.Clean(p.Path)
 	root := filepath.Clean(p.Root)
@@ -457,29 +461,36 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 		}
 		dest = fmt.Sprintf("%s-%d", filepath.Join(e.St.TrashDir(), stamp+"-"+p.Family+"-"+filepath.Base(clean)), i)
 	}
-	if err := os.Rename(clean, dest); err != nil {
-		if platform.IsCrossDevice(err) {
-			return nil, fmt.Errorf("cannot move %s into %s (different file systems); move or delete the folder by hand", clean, e.St.TrashDir())
+	var bak, sbak string
+	if discover.IsChromium(p.Family) {
+		if bak, err = e.deleteChromium(*p, clean, root, dest); err != nil {
+			return nil, err
 		}
-		return nil, err
-	}
-	bak, err := discover.UnregisterProfile(root, clean, stamp)
-	if errors.Is(err, discover.ErrNotListed) && (p.Group != "" || p.Unregistered) {
-		bak, err = "", nil // a group-only member or a stray folder has no profiles.ini entry
-	}
-	if err != nil {
-		_ = os.Rename(dest, clean) // put it back: nothing changed
-		return nil, fmt.Errorf("could not take the profile out of profiles.ini, nothing was changed: %w", err)
-	}
-	sbak, err := discover.RemoveFromStore(root, clean, stamp)
-	if err != nil {
-		if bak != "" { // put profiles.ini back too
-			if b, rerr := os.ReadFile(bak); rerr == nil {
-				_ = fsutil.WriteFileAtomic(filepath.Join(root, "profiles.ini"), b, 0o644)
+	} else {
+		if err := os.Rename(clean, dest); err != nil {
+			if platform.IsCrossDevice(err) {
+				return nil, fmt.Errorf("cannot move %s into %s (different file systems); move or delete the folder by hand", clean, e.St.TrashDir())
 			}
+			return nil, err
 		}
-		_ = os.Rename(dest, clean)
-		return nil, fmt.Errorf("could not take the profile out of the Profile Groups store, nothing was changed: %w", err)
+		bak, err = discover.UnregisterProfile(root, clean, stamp)
+		if errors.Is(err, discover.ErrNotListed) && (p.Group != "" || p.Unregistered) {
+			bak, err = "", nil // a group-only member or a stray folder has no profiles.ini entry
+		}
+		if err != nil {
+			_ = os.Rename(dest, clean) // put it back: nothing changed
+			return nil, fmt.Errorf("could not take the profile out of profiles.ini, nothing was changed: %w", err)
+		}
+		sbak, err = discover.RemoveFromStore(root, clean, stamp)
+		if err != nil {
+			if bak != "" { // put profiles.ini back too
+				if b, rerr := os.ReadFile(bak); rerr == nil {
+					_ = fsutil.WriteFileAtomic(filepath.Join(root, "profiles.ini"), b, 0o644)
+				}
+			}
+			_ = os.Rename(dest, clean)
+			return nil, fmt.Errorf("could not take the profile out of the Profile Groups store, nothing was changed: %w", err)
+		}
 	}
 	for _, n := range e.St.Notices() { // a "deleted on the server" notice for this folder is settled by trashing it
 		if filepath.Clean(n.Path) == clean {
@@ -490,7 +501,9 @@ func (e *Engine) DeleteLocalProfile(sel, confirmName string, checkName bool) (*D
 	if m := e.Cfg.Mapping(clean); m != nil {
 		tm.LogicalID, tm.LogicalName = m.LogicalID, m.LogicalName
 	}
-	_ = writeTrashMeta(dest, tm)
+	if !discover.IsChromium(p.Family) { // deleteChromium has written its own, with more in it
+		_ = writeTrashMeta(dest, tm)
+	}
 	res := &DeleteResult{Name: p.Name, Family: p.Family, Path: clean, Trash: dest, IniBackup: bak, StoreBackup: sbak}
 	_ = e.updateCfg(func(c *state.Config) error { // the folder is gone: forget that foxsync made it
 		kept := c.OwnedDirs[:0:0]

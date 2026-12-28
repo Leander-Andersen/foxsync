@@ -114,25 +114,26 @@ export async function resolveUser(req: Request, env: Env): Promise<UserCtx> {
   const id = await verifyAccess(req, env);
   const now = Date.now();
   const row = await env.DB.prepare(
-    `SELECT a.id AS id, a.name AS name, a.primary_key_id AS primary_key_id, a.disabled_at AS disabled_at
+    `SELECT a.id AS id, a.name AS name, a.primary_key_id AS primary_key_id, a.disabled_at AS disabled_at, i.last_login_at AS last_login_at,
+            EXISTS (SELECT 1 FROM admins m WHERE m.email = ?1) AS admin
        FROM identities i JOIN accounts a ON a.id = i.account_id WHERE i.email = ?1`,
   )
     .bind(id.email)
-    .first<{ id: string; name: string; primary_key_id: string | null; disabled_at: number | null }>();
+    .first<{ id: string; name: string; primary_key_id: string | null; disabled_at: number | null; last_login_at: number | null; admin: number }>();
   let signup: UserCtx["signup"] = "none";
-  if (row) {
+  if (row && (row.last_login_at === null || row.last_login_at < now - LAST_LOGIN_THROTTLE_MS)) {
     await env.DB.prepare(
       "UPDATE identities SET last_login_at = ?1, sub = ?2 WHERE email = ?3 AND (last_login_at IS NULL OR last_login_at < ?4)",
     )
       .bind(now, id.sub, id.email, now - LAST_LOGIN_THROTTLE_MS)
       .run();
-  } else {
+  } else if (!row) {
     const s = await env.DB.prepare("SELECT status FROM signup_requests WHERE email = ?1").bind(id.email).first<{ status: string }>();
     if (s?.status === "pending" || s?.status === "denied") signup = s.status;
   }
   let isAdmin = bootstrapAdmins(env).has(id.email);
   if (!isAdmin) {
-    isAdmin = (await env.DB.prepare("SELECT 1 AS x FROM admins WHERE email = ?1").bind(id.email).first()) !== null;
+    isAdmin = row ? row.admin === 1 : (await env.DB.prepare("SELECT 1 AS x FROM admins WHERE email = ?1").bind(id.email).first()) !== null;
   }
   return {
     email: id.email,

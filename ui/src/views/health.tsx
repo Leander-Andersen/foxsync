@@ -1,10 +1,10 @@
 import type { ComponentChildren } from "preact";
-import { useEffect } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { computerState, type ComputerState } from "../health";
 import { clock } from "../format";
 import { local, refresh, toast, useAsync, useOverview } from "../store";
 import { runSyncJob } from "../syncrun";
-import type { DeviceInfo, LocalHealth, LocalProblem } from "../types";
+import type { DeviceInfo, LocalHealth, LocalProblem, RepairPoint } from "../types";
 import { Banner, IconCheck, Pill, ProgressLines, Spinner, useAction } from "../ui";
 
 /** A computer's state as one pill. While the server cannot be reached, nothing old is shown as fine. */
@@ -53,14 +53,37 @@ export function useHealth(on: boolean) {
 }
 export type HealthData = ReturnType<typeof useHealth>;
 
+const RESULT = { fine: "Fine", fixed: "Fixed", failed: "Not fixed" } as const;
+
+/** What Repair found, point by point. */
+export function RepairPoints({ points }: { points: RepairPoint[] }) {
+  return (
+    <ul class="stack" data-testid="repair-points" style="list-style:none;padding:0;margin:12px 0 0">
+      {points.map((p) => (
+        <li key={p.name} data-testid="repair-point" data-result={p.result}>
+          <span class={"pill " + (p.result === "failed" ? "bad" : p.result === "fixed" ? "warn" : "ok")}>{RESULT[p.result]}</span> <strong>{p.name}.</strong> <span class="wrapany">{p.text}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** foxsync itself does this: the Repair button, with what it did and whether it worked. */
 export function RepairButton({ reload, primary }: { reload: () => void; primary?: boolean }) {
   const a = useAction();
+  const [points, setPoints] = useState<RepairPoint[]>();
   const run = async () => {
+    setPoints(undefined);
     const after = await a.run((onProgress) => local().repair((j) => onProgress(j.progress)));
+    setPoints(after?.points);
     reload();
     void refresh();
-    if (after) toast(after.level === "ok" ? "foxsync on this computer works." : "Repair is done. Something still needs you.", after.level !== "ok");
+    if (!after) return;
+    const failed = after.points?.filter((p) => p.result === "failed").map((p) => p.name) ?? [];
+    const wrong = after.problems.some((p) => p.why !== "switched_off"); // what the person switched off is no fault
+    if (failed.length) toast(`Repair is done. Not put right: ${failed.join(", ")}.`, true);
+    else if (wrong) toast("Repair is done. Something still needs you.", true);
+    else toast(after.level === "ok" ? "foxsync on this computer works." : "Repair is done.", false);
   };
   return (
     <>
@@ -69,6 +92,7 @@ export function RepairButton({ reload, primary }: { reload: () => void; primary?
       </button>
       {a.busy && <ProgressLines lines={a.progress} />}
       {a.error && <Failed what="Repair did not work." error={a.error} />}
+      {points && <RepairPoints points={points} />}
     </>
   );
 }
@@ -157,13 +181,15 @@ export function HealthLine({ health, hide = [], tail }: { health: HealthData; hi
 export function HealthSettings() {
   const health = useHealth(true);
   const repairInLine = health.data?.problems.some((p) => p.action === "repair");
+  // the card "Syncing in the background" on this page says that, with the button
+  const off = health.data?.problems.some((p) => p.why === "switched_off");
   return (
     <section class="block" aria-label="Repair foxsync">
       <header>
         <h3>Check and repair</h3>
       </header>
       <div class="card pad">
-        <HealthLine health={health} />
+        <HealthLine health={health} hide={off ? ["sync_stopped"] : []} />
         {(health.data || health.error) && !repairInLine && (
           <>
             <p class="small muted">Puts the program files, the start at sign-in and the background sync back.</p>

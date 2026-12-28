@@ -10,8 +10,8 @@ import (
 
 // The Chromium family (DESIGN section 53). Files are relative to the profile folder (Default, Profile 1, ...);
 // settings are the dotted paths of the Preferences file (see package chromium). Unlike the Firefox side, what no
-// rule matches is NOT synced: a Chromium profile holds hundreds of files and settings that are volatile, device-bound
-// or encrypted with a machine-bound key, so the policy lists what does sync.
+// rule matches is NOT synced among the files: a Chromium profile holds hundreds of them that are volatile, device-bound
+// or encrypted with a machine-bound key. Settings are the other way round, see chromium_block.go.
 
 func (p *Policy) compileChromium() error {
 	if len(p.ChromiumRules) > 2000 {
@@ -81,14 +81,21 @@ func (p *Policy) ClassifyChromiumFile(rel string) Result {
 }
 
 // ClassifyChromiumPref classifies a setting (dotted path of the Preferences file): the layer it travels in, or exclude.
+// The hard block list wins, then the policy's first pref: rule; what neither says travels, in the shared layer when the
+// name is Chromium's own and else only between the same browser (DESIGN section 118). The value is judged separately
+// (ChromiumValueBlocked).
 func (p *Policy) ClassifyChromiumPref(name string) string {
-	if HardExcludedChromiumPref(name) || !chromiumPrefAllowed(name) {
+	if HardExcludedChromiumPref(name) {
 		return Exclude
 	}
-	if r, _ := firstRule(p.chromiumRules(), "pref", name); r != nil {
-		return r.Target
+	rules := p.chromiumRules()
+	if r, _ := firstRule(rules, "pref", name); r != nil && r.glob != "*" {
+		return r.Target // "pref:*" closed the safe list of policies before version 3: it says nothing about this agent
 	}
-	return Exclude
+	if ChromiumShared(name) {
+		return Common
+	}
+	return Native
 }
 
 // PruneChromiumDir reports whether a whole directory can be skipped while walking a Chromium profile: it is a hard
@@ -125,31 +132,6 @@ func chromiumFileAllowed(rel string) bool {
 		return true
 	}
 	return allowChromiumExtensions && strings.HasPrefix(rel, "Extensions/")
-}
-
-// chromiumAllowedPrefs is the ALLOW-list of settings: a name ending in "." is a subtree, any other is that setting
-// (and what lies below it). The policy can only narrow it.
-var chromiumAllowedPrefs = []string{
-	"bookmark_bar.", "browser.theme.", "browser.custom_chrome_frame", "browser.clear_data.", "webkit.webprefs.",
-	"spellcheck.dictionaries", "browser.enable_spellchecking", "translate.enabled", "translate_blocked_languages",
-	"search.suggest_enabled", "alternate_error_pages.enabled", "net.network_prediction_options", "safebrowsing.enabled",
-	"safebrowsing.enhanced", "enable_do_not_track", "profile.default_content_setting_values.", "profile.cookie_controls_mode",
-	"profile.block_third_party_cookies", "profile.password_manager_enabled", "credentials_enable_service",
-	"credentials_enable_autosignin", "autofill.profile_enabled", "autofill.credit_card_enabled", "download.prompt_for_download",
-}
-
-func chromiumPrefAllowed(name string) bool {
-	l := strings.ToLower(name)
-	for _, a := range chromiumAllowedPrefs {
-		if strings.HasSuffix(a, ".") {
-			if strings.HasPrefix(l, a) {
-				return true
-			}
-		} else if l == a || strings.HasPrefix(l, a+".") {
-			return true
-		}
-	}
-	return false
 }
 
 // Names (files or directories at the top of the profile folder) that are credentials, cookies, autofill, sessions, site
@@ -212,34 +194,4 @@ func HardExcludedChromium(rel string) bool {
 		}
 	}
 	return false
-}
-
-// HardExcludedChromiumPref lists settings that must never be synced: the ones Chromium protects with a MAC (changing
-// them without the MAC makes the browser reset them and show "settings were changed"), account and sign-in state,
-// encryption keys and per-device identifiers (DESIGN section 53.3).
-func HardExcludedChromiumPref(name string) bool {
-	l := strings.ToLower(name)
-	if strings.HasSuffix(l, "_encrypted_hash") {
-		return true
-	}
-	for _, pre := range hardChromiumPrefs {
-		if l == pre || strings.HasPrefix(l, pre+".") || (strings.HasSuffix(pre, "_") && strings.HasPrefix(l, pre)) { // "x_" = every name starting with it
-			return true
-		}
-	}
-	return false
-}
-
-// hardChromiumPrefs are whole subtrees (a name or the prefix of a dotted path). The first block is the tracked set of
-// Chromium 156 (everything in protection.macs of a fresh profile); the dynamic list read from a profile's own file is
-// added by the stage and apply code (chromium.TrackedNames).
-var hardChromiumPrefs = []string{
-	"protection", "homepage", "homepage_is_newtabpage", "browser.show_home_button", "session.restore_on_startup", "session.startup_urls",
-	"default_search_provider_data", "search_provider_overrides", "extensions", "pinned_tabs", "prefs.preference_reset_time",
-	"safebrowsing.incidents_sent", "schedule_to_flush_to_disk", "media.storage_id_salt", "media.device_id_salt", "enterprise_signin",
-	"account_values", "google", "signin", "sync", "gaia_cookie", "account_tracker_service_last_update", "os_crypt", "profile.info_cache",
-	"enterprise_profile_guid", "dual_layer_user_pref_store", "gcm", "invalidation", "oauth2", "brave.sync_v2", "brave.wallet", "brave.rewards",
-	"brave.ads", "brave.stats", "brave.p3a", "brave.referral", "brave.brave_vpn", "account_info", "sharing", "media_router",
-	"push_messaging", "profile.gaia_", "optimization_guide", "segmentation_platform",
-	"privacy_sandbox", "trusted_vault", "vivaldi.sync", "vivaldi.account", "edge.account", "browser.edge_sync", "browser.window_placement", "sessions", "intl.app_locale",
 }

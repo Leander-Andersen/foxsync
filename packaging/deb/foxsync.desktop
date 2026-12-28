@@ -10,3 +10,8 @@ Terminal=false
 Categories=Network;
 Keywords=firefox;waterfox;sync;profile;
 StartupNotify=false
+Actions=repair;
+
+[Desktop Action repair]
+Name=Repair foxsync
+Exec=/usr/bin/foxsync repair --window

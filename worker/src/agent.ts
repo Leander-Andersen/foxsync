@@ -11,11 +11,8 @@ let pubkeyOverride: string | null = null;
 /** Tests only: verify against this PEM instead of the bundled release key (null restores it). */
 export function setReleasePubkeyForTests(pem: string | null): void {
   pubkeyOverride = pem;
-  verifiedMap.clear();
+  signedCache.clear();
 }
-const verifiedMap = new Map<string, { key: string; ok: boolean; at: number }>();
-const VERIFIED_TTL_MS = 30_000;
-
 async function importEd25519(pem: string): Promise<CryptoKey | null> {
   const m = /-----BEGIN PUBLIC KEY-----([A-Za-z0-9+/=\s]+)-----END PUBLIC KEY-----/.exec(pem);
   if (!m) return null;
@@ -39,41 +36,55 @@ async function signatureOk(pem: string, sigText: string, data: ArrayBuffer): Pro
 }
 
 /**
- * A small signed file below agent/: the very bytes that were verified against its .sig with the release key, else null.
- * For callers that go on to read the content, so that nothing can change between the check and the use.
+ * A signed file below agent/ as this server checked it: its bytes, its .sig and what R2 says about both. Kept only when
+ * the signature verified, only in this isolate's memory (nothing anyone can write to), and for VERIFIED_TTL_MS: within
+ * that time a changed or removed object is noticed. Whatever is served or read from a release list comes from these very
+ * bytes, so nothing can change between the check and the use.
  */
-export async function signedBytes(env: Env, base: string): Promise<ArrayBuffer | null> {
-  const pem = pubkeyOverride ?? releasePubkeyFor(env);
-  const [mo, so] = await Promise.all([env.BLOBS.get(base), env.BLOBS.get(base + ".sig")]);
-  if (!pem || !mo || !so || mo.size > MAX_MANIFEST_BYTES || so.size > 1024) return null;
-  const [data, sigText] = await Promise.all([mo.arrayBuffer(), so.text()]);
-  return (await signatureOk(pem, sigText, data)) ? data : null;
+export interface Signed {
+  data: ArrayBuffer;
+  sig: ArrayBuffer;
+  httpEtag: string;
+  sigHttpEtag: string;
+}
+const signedCache = new Map<string, Signed & { pem: string; at: number }>();
+const VERIFIED_TTL_MS = 30_000;
+
+/** Drop what was checked (tests, and after an administrator's action). */
+export function resetSigned(): void {
+  signedCache.clear();
 }
 
 /**
- * Check agent/manifest.json in R2 against its detached signature agent/manifest.json.sig with the release key bundled
- * into this Worker (the same file the agent embeds), so the sha256 values that install.sh trusts are anchored here even
- * on hosts without openssl 3. Fails closed: no key, no manifest, no signature or a bad signature all mean "not verified".
+ * Check `base` against its detached signature `base`.sig with the release key bundled into this Worker (the same file the
+ * agent embeds). Fails closed: no key, no file, no signature or a bad signature all give null, and none of these is
+ * remembered. `fresh` reads R2 again.
  */
-export async function manifestVerified(env: Env, base = "agent/manifest.json"): Promise<boolean> {
+export async function signed(env: Env, base = "agent/manifest.json", fresh = false): Promise<Signed | null> {
   const pem = pubkeyOverride ?? releasePubkeyFor(env);
+  if (!pem) return null;
+  const at = Date.now();
+  const hit = signedCache.get(base);
+  if (!fresh && hit && hit.pem === pem && at - hit.at < VERIFIED_TTL_MS) return hit;
   const [mo, so] = await Promise.all([env.BLOBS.get(base), env.BLOBS.get(base + ".sig")]);
-  if (!pem || !mo || !so || mo.size > MAX_MANIFEST_BYTES || so.size > 1024) return false;
-  const [manifest, sigText] = await Promise.all([mo.arrayBuffer(), so.text()]);
-  const cacheKey = `${mo.etag}|${so.etag}|${pem.length}`;
-  const now = Date.now();
-  const hit = verifiedMap.get(base);
-  if (hit && hit.key === cacheKey && now - hit.at < VERIFIED_TTL_MS) return hit.ok;
-  const ok = await signatureOk(pem, sigText, manifest);
-  verifiedMap.set(base, { key: cacheKey, ok, at: now });
-  return ok;
+  if (!mo || !so || mo.size > MAX_MANIFEST_BYTES || so.size > 1024) {
+    signedCache.delete(base);
+    return null;
+  }
+  const [data, sig] = await Promise.all([mo.arrayBuffer(), so.arrayBuffer()]);
+  if (!(await signatureOk(pem, new TextDecoder().decode(sig), data))) {
+    signedCache.delete(base);
+    return null;
+  }
+  const v = { data, sig, httpEtag: mo.httpEtag, sigHttpEtag: so.httpEtag, pem, at };
+  signedCache.set(base, v);
+  return v;
 }
 
 async function legacyVersionOf(env: Env): Promise<string | null> {
-  if (!(await manifestVerified(env))) return null;
   try {
-    const o = await env.BLOBS.get("agent/manifest.json");
-    const v = o ? (JSON.parse(await o.text()) as { version?: unknown }).version : null;
+    const o = await signed(env);
+    const v = o ? (JSON.parse(new TextDecoder().decode(o.data)) as { version?: unknown }).version : null;
     return typeof v === "string" && VERSION_RE.test(v) ? v : null;
   } catch {
     return null;
@@ -106,31 +117,29 @@ export async function resolveLatest(env: Env, ua: string | null, channel: Channe
     target = await effectiveTarget(env, channel, system);
     if (target.version) {
       const own = `agent/${target.version}/manifest.json`;
-      if ((await env.BLOBS.head(own)) && (await env.BLOBS.head(own + ".sig"))) {
-        if (await manifestVerified(env, own)) {
-          base = own;
-          gate = own;
-          if (isLinuxOnlyAgent(ua)) {
-            const lin = `agent/${target.version}/manifest-linux.json`;
-            if (await manifestVerified(env, lin)) {
-              base = lin;
-              gate = lin;
-            } else {
-              // no Linux-only manifest for this build: an old agent cannot read the full one, so it keeps the
-              // legacy manifest (a plain release, Linux files only) and is told that version
-              base = "agent/manifest.json";
-              gate = "agent/manifest.json";
-              const lv = await legacyVersionOf(env);
-              if (lv) target = { ...target, version: lv, rollback: false, source: "default" };
-            }
+      if (await signed(env, own)) {
+        base = own;
+        gate = own;
+        if (isLinuxOnlyAgent(ua)) {
+          const lin = `agent/${target.version}/manifest-linux.json`;
+          if (await signed(env, lin)) {
+            base = lin;
+            gate = lin;
+          } else {
+            // no Linux-only manifest for this build: an old agent cannot read the full one, so it keeps the
+            // legacy manifest (a plain release, Linux files only) and is told that version
+            base = "agent/manifest.json";
+            gate = "agent/manifest.json";
+            const lv = await legacyVersionOf(env);
+            if (lv) target = { ...target, version: lv, rollback: false, source: "default" };
           }
-        } else {
-          // the target's own manifest does not verify (tampered or half uploaded): serve the legacy one and announce
-          // ITS version, so agents are not told to expect a manifest that is not served
-          console.error("agent_target_manifest_unverified");
-          const lv = await legacyVersionOf(env);
-          if (lv) target = { ...target, version: lv, rollback: false, source: "default" };
         }
+      } else if ((await env.BLOBS.head(own)) && (await env.BLOBS.head(own + ".sig"))) {
+        // the target's own manifest does not verify (tampered or half uploaded): serve the legacy one and announce
+        // ITS version, so agents are not told to expect a manifest that is not served
+        console.error("agent_target_manifest_unverified");
+        const lv = await legacyVersionOf(env);
+        if (lv) target = { ...target, version: lv, rollback: false, source: "default" };
       }
     }
   } catch {
@@ -145,46 +154,42 @@ export async function resolveLatest(env: Env, ua: string | null, channel: Channe
 }
 
 export async function serveAgent(env: Env, path: string, ua: string | null = null, channel: Channel | null = null): Promise<Response> {
-  let key: string;
-  let cache: string;
-  let gate = "agent/manifest.json";
-  let target: Effective | undefined;
-  if (path === "/agent/manifest.json" || path === "/agent/manifest.json.sig") {
-    // the manifest of the version the administrator chose (DESIGN section 49); the legacy file while nothing else exists
-    cache = "no-cache";
-    const r = await resolveLatest(env, ua, channel);
-    target = r.target;
-    gate = r.gate;
-    key = path.endsWith(".sig") ? r.base + ".sig" : r.base;
-  } else {
-    const m = /^\/agent\/([^/]+)\/([^/]+)$/.exec(path);
-    if (!m || !VERSION_RE.test(m[1]!) || !FILE_RE.test(m[2]!) || m[2]!.includes("..")) {
-      throw new HttpError(400, "invalid_path");
-    }
-    key = `agent/${m[1]}/${m[2]}`;
-    cache = "public, max-age=31536000, immutable";
-    const own = `agent/${m[1]}/manifest.json`;
-    if (m[2] === "manifest.json" || m[2] === "manifest.json.sig") gate = own;
-    else if (await env.BLOBS.head(own)) gate = own;
-  }
-  // Nothing from agent/ is served unless the manifest that vouches for it carries a valid signature (fail closed, no bypass).
-  if (!(await manifestVerified(env, gate))) {
+  const headers = (key: string, size: number, etag: string, cache: string, target?: Effective) => ({
+    "content-type": key.endsWith(".json") ? "application/json" : key.endsWith(".sig") ? "text/plain; charset=utf-8" : "application/octet-stream",
+    "content-length": String(size),
+    etag,
+    "cache-control": cache,
+    // the latest manifest depends on the channel header and on the user agent (0.10.x get the Linux-only one)
+    ...(target ? { vary: "x-foxsync-channel, user-agent" } : {}),
+  });
+  const unverified = (): never => {
     console.error("agent_manifest_unverified");
     throw new HttpError(503, "release_unverified");
+  };
+  if (path === "/agent/manifest.json" || path === "/agent/manifest.json.sig") {
+    // the manifest of the version the administrator chose (DESIGN section 49); the legacy file while nothing else exists.
+    // Answered with the very bytes that were verified.
+    const r = await resolveLatest(env, ua, channel);
+    const s = (await signed(env, r.gate)) ?? unverified();
+    const sig = path.endsWith(".sig");
+    const body = sig ? s.sig : s.data;
+    const res = new Response(body, { headers: headers(sig ? r.base + ".sig" : r.base, body.byteLength, sig ? s.sigHttpEtag : s.httpEtag, "no-cache", r.target) });
+    return r.target ? withTargetHeaders(env, res, r.target) : res;
+  }
+  const m = /^\/agent\/([^/]+)\/([^/]+)$/.exec(path);
+  if (!m || !VERSION_RE.test(m[1]!) || !FILE_RE.test(m[2]!) || m[2]!.includes("..")) {
+    throw new HttpError(400, "invalid_path");
+  }
+  const key = `agent/${m[1]}/${m[2]}`;
+  const own = `agent/${m[1]}/manifest.json`;
+  // Nothing from agent/ is served unless the manifest that vouches for it carries a valid signature (fail closed, no bypass):
+  // the version's own, or the legacy one for a version that has none.
+  if (!(await signed(env, own))) {
+    if (m[2] === "manifest.json" || m[2] === "manifest.json.sig" || (await env.BLOBS.head(own)) || !(await signed(env))) unverified();
   }
   const obj = await env.BLOBS.get(key);
   if (!obj) throw new HttpError(404, "not_found");
-  const res = new Response(obj.body, {
-    headers: {
-      "content-type": key.endsWith(".json") ? "application/json" : key.endsWith(".sig") ? "text/plain; charset=utf-8" : "application/octet-stream",
-      "content-length": String(obj.size),
-      etag: obj.httpEtag,
-      "cache-control": cache,
-      // the latest manifest depends on the channel header and on the user agent (0.10.x get the Linux-only one)
-      ...(target ? { vary: "x-foxsync-channel, user-agent" } : {}),
-    },
-  });
-  return target ? withTargetHeaders(env, res, target) : res;
+  return new Response(obj.body, { headers: headers(key, obj.size, obj.httpEtag, "public, max-age=31536000, immutable") });
 }
 
 let published: { v: string | null; at: number } | null = null;
@@ -222,12 +227,11 @@ export const OLD_RELEASE_GRACE_MS = 24 * 3600 * 1000;
  * skips objects younger than the grace period.
  */
 export async function pruneOldReleases(env: Env, now: number): Promise<number> {
-  if (!(await manifestVerified(env))) return 0;
-  const mo = await env.BLOBS.get("agent/manifest.json");
+  const mo = await signed(env, "agent/manifest.json", true);
   if (!mo) return 0;
   let current: string;
   try {
-    current = String((JSON.parse(await mo.text()) as { version?: unknown }).version ?? "");
+    current = String((JSON.parse(new TextDecoder().decode(mo.data)) as { version?: unknown }).version ?? "");
   } catch {
     return 0;
   }

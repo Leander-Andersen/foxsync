@@ -1,7 +1,7 @@
 import { asAdmin } from "./admins";
 import { saveChange } from "./backupGroups";
 import { gcBlobs } from "./gc";
-import { loadData, planOne, pruneAccount, rulesTooNew } from "./prune";
+import { accountStorage, loadData, planOne, pruneAccount, rulesTooNew } from "./prune";
 import { recomputeAccountStmt } from "./quota";
 import { BUILTIN_LIMIT_BYTES, BUILTIN_RULES, MAX_LIMIT_BYTES, MAX_RULE, MIN_LIMIT_BYTES, RULE_KEYS, fullBy } from "./retention";
 import { loadDefaults, loadRuleOverrides, loadSettings, parseDefault, parseOverrides } from "./retentionConfig";
@@ -124,9 +124,13 @@ export async function putRetention(req: Request, env: Env, actor: string): Promi
  * POST /app/api/admin/accounts/:id/cleanup: prune (rules, then limit) and collect blobs for one account now. While a
  * change waits, the rules from before it are used.
  */
-export async function cleanupAccount(env: Env, actor: string, rawId: string): Promise<Response> {
+export async function cleanupAccount(env: Env, actor: string, rawId: string, rawProfile: string | null = null): Promise<Response> {
   const id = parseUlid(rawId);
+  const profile = rawProfile === null ? null : parseUlid(rawProfile);
   if (!(await env.DB.prepare("SELECT 1 AS x FROM accounts WHERE id = ?1").bind(id).first())) throw new HttpError(404, "account_not_found");
+  if (profile !== null && !(await env.DB.prepare("SELECT 1 AS x FROM profiles WHERE id = ?1 AND account_id = ?2").bind(profile, id).first())) {
+    throw new HttpError(404, "profile_not_found");
+  }
   // an error object with its own words: the page shows them as they are (prunerules.ts)
   if (await rulesTooNew(env)) {
     console.log(JSON.stringify({ event: "cleanup_skipped", why: NEWER_RULES_MESSAGE }));
@@ -134,9 +138,9 @@ export async function cleanupAccount(env: Env, actor: string, rawId: string): Pr
   }
   const now = Date.now();
   // the true byte count, to plan against; the first write, so it is where the rights are looked at
-  await asAdmin(env, { email: actor }, [recomputeAccountStmt(env, id)]);
+  await asAdmin(env, { email: actor.replace(/^device:/, "") }, [recomputeAccountStmt(env, id)]);
   const before = (await env.DB.prepare("SELECT used_bytes AS n FROM accounts WHERE id = ?1").bind(id).first<{ n: number }>())!.n;
-  const pruned = await pruneAccount(env, id);
+  const pruned = await pruneAccount(env, id, profile);
   const blobsDeleted = await gcBlobs(env, now);
   await recomputeAccountStmt(env, id).run();
   const after = (await env.DB.prepare("SELECT used_bytes AS n FROM accounts WHERE id = ?1").bind(id).first<{ n: number }>())!.n;
@@ -152,6 +156,27 @@ export async function cleanupAccount(env: Env, actor: string, rawId: string): Pr
     waiting_until: pruned.waiting_until,
     held_by_wait: pruned.held,
   };
-  await auditStmt(env, actor, "retention.cleanup", id, out).run();
+  await auditStmt(env, actor, "retention.cleanup", id, profile === null ? out : { ...out, profile_id: profile }).run();
   return json({ ok: true, ...out });
+}
+
+/** GET .../accounts/:id/storage: where the account's stored bytes are, with the names to show them by. */
+export async function getAccountStorage(env: Env, rawId: string): Promise<Response> {
+  const id = parseUlid(rawId);
+  const acc = await env.DB.prepare("SELECT name FROM accounts WHERE id = ?1").bind(id).first<{ name: string }>();
+  if (!acc) throw new HttpError(404, "account_not_found");
+  const [s, profiles] = await Promise.all([
+    accountStorage(env, id),
+    env.DB.prepare("SELECT id, name, deleted_at FROM profiles WHERE account_id = ?1 ORDER BY created_at LIMIT 1000").bind(id).all<{ id: string; name: string; deleted_at: number | null }>(),
+  ]);
+  const { versions, ...rest } = s;
+  return json({
+    account: { id, name: acc.name },
+    ...rest,
+    profiles: profiles.results.map((p) => {
+      const mine = versions.filter((v) => v.profile_id === p.id);
+      return { id: p.id, name: p.name, deleted: p.deleted_at !== null, versions: mine.length, removable: mine.filter((v) => v.remove).length };
+    }),
+    removable: versions.filter((v) => v.remove).length,
+  });
 }

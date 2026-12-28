@@ -97,12 +97,12 @@ export async function growthPerDay(env: Env, now: number, onlyAccount?: string):
   const since = utcDay(now) - GROWTH_WINDOW_DAYS;
   // with onlyAccount (the signed-in user's own account) both statements are limited to that account; ?3 = '' means all
   const acc = onlyAccount ?? "";
-  const [pts, fresh] = await env.DB.batch([
-    env.DB.prepare("SELECT account_id, day, used_bytes FROM usage_daily WHERE day >= ?1 AND (?2 = '' OR account_id = ?2) ORDER BY account_id, day").bind(since, acc),
-    env.DB.prepare(
-      "SELECT o.account_id AS a, SUM(b.size) AS n FROM blob_owners o JOIN blobs b ON b.id = o.blob_id WHERE b.created_at >= ?1 AND (?2 = '' OR o.account_id = ?2) GROUP BY o.account_id",
-    ).bind(now - GROWTH_WINDOW_DAYS * DAY_MS, acc),
-  ]);
+  const points = env.DB.prepare("SELECT account_id, day, used_bytes FROM usage_daily WHERE day >= ?1 AND (?2 = '' OR account_id = ?2) ORDER BY account_id, day").bind(since, acc);
+  // reads every blob of the account: only for an account whose points do not say enough (the overview asks every 20 s)
+  const blobs = env.DB.prepare(
+    "SELECT o.account_id AS a, SUM(b.size) AS n FROM blob_owners o JOIN blobs b ON b.id = o.blob_id WHERE b.created_at >= ?1 AND (?2 = '' OR o.account_id = ?2) GROUP BY o.account_id",
+  ).bind(now - GROWTH_WINDOW_DAYS * DAY_MS, acc);
+  const [pts, all] = onlyAccount ? [await points.all()] : await env.DB.batch([points, blobs]);
   const by = new Map<string, { day: number; bytes: number }[]>();
   for (const r of (pts?.results ?? []) as { account_id: string; day: number; used_bytes: number }[]) {
     const l = by.get(r.account_id);
@@ -114,6 +114,7 @@ export async function growthPerDay(env: Env, now: number, onlyAccount?: string):
     const s = slopePerDay(l.slice(-GROWTH_WINDOW_DAYS));
     if (s !== null) out.set(id, Math.max(0, s));
   }
+  const fresh = onlyAccount && !out.has(onlyAccount) ? await blobs.all() : all;
   for (const r of (fresh?.results ?? []) as { a: string; n: number }[]) {
     if (!out.has(r.a)) out.set(r.a, Math.max(0, r.n / GROWTH_WINDOW_DAYS));
   }

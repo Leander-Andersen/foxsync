@@ -25,20 +25,25 @@ is the index of all sections. It grew by release: a later section wins over an e
 | containers and their numbers | `merge/{keyed,containers,containerids}.go`, `engine/containers.go`, `snapshot/containernum.go` | 68 |
 | bookmarks | `internal/places`, `merge/bookmarks.go` | 37, 59, 64 |
 | conflicts, deciding and remembering | `merge/`, `snapshot/owned.go`, `engine/{conflictrules,folded,merger,uiapi}.go`, `ui/src/views/Conflicts.tsx` | 46, 50, 55-58, 73, 78 |
-| finding browsers and profiles, Profile Groups | `internal/discover`, `engine/manage.go` | 13, 23, 27 |
+| finding browsers and profiles, Profile Groups | `internal/discover`, `engine/manage.go`, `engine/chromium_delete.go` | 13, 23, 27 |
 | speed: transfers, cores, cache | `api/bundle.go`, `engine/{transfer,pack,heads}.go`, `snapshot/cores.go`, `worker/src/bundle.ts` | 79 |
 | first sync of a computer or profile | `engine/{firsttransfer,setup,enroll}.go` | 37, 44 |
 | keys, encryption, sign-in | `internal/crypt`, `engine/{keyring,keytrust,manifestauth}.go`, `worker/src/{keys,auth,enroll}.ts` | 5, 31 |
 | connecting a computer: address, account, key step | `engine/{setup,account}.go`, `localui/setup.go`, `ui/src/views/Setup.tsx` | 18, 88, 91 |
-| updates, channel, minimum version | `internal/release`, `worker/src/{target,agent}.ts` | 49, 56, 58 |
+| updates, channel, minimum version | `internal/release`, `worker/src/{target,agent}.ts` | 49, 56, 58, 111 |
 | background sync and tray | `internal/{daemon,service,tray,desktop,notify}` | 17, 36, 52, 90 |
 | uninstall | `internal/uninstall`, `desktop/install_windows.go`, `cmd/foxsync/uninstall.go`, `localui/uninstall.go`, `ui/src/views/Uninstall.tsx` | 89 |
 | installers: `foxsync setup`, its window, the computer-wide starter | `internal/setup`, `internal/release/install.go`, `internal/platform/handover.go`, `cmd/foxsync/{setup,starter}.go`; `scripts/e2e-setup.sh`, `check-windows.py --setup` | 102 |
 | the `foxsync://` link | `internal/link`, registration in `internal/desktop`, `localui/connect.go`, `ui/src/views/ConnectTo.tsx` | 102 |
 | installers: the MSI, the .deb, downloads, pages, release | `packaging/`, `scripts/{installers.sh,check-installers.py,release.sh}`, `worker/src/setupFiles.ts`, `ui/src/{installers.ts,views/Install.tsx,views/admin/Installers.tsx}`, `cmd/foxsync/admin_installers.go`; `scripts/{e2e-installers,e2e-releasesh}.sh`, `check-windows-msi.py` | 102 |
+| Repair and Remove on Linux (the .deb) | `internal/selfrepair`, `cmd/foxsync/selfrepair.go`, `ui/src/views/Computer.tsx`; `scripts/e2e-debrepair.sh` | 114 |
 | installing from a terminal | `worker/src/{install,installps}.ts` | 102 |
 | Windows | `internal/platform`, `*_windows.go`, `worker/src/installps.ts` | 52 |
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
+| which Chromium settings travel (block list, layers) | `policy/chromium_block.go`, `policy/chromium_names.txt`, `pref:` rules | 118 |
+| extensions from a store that install themselves | `engine/store.go`, `snapshot/store.go`, `state/store.go` | 112 |
+| zoom and site permissions (Chrome family) | `snapshot/sites.go` | 116 |
+| history of other browsers | `engine/historyother.go`, `chromium/history_import.go`, `state/historyother.go` | 115 |
 | recognising a computer (hardware id; `foxsync hardware` shows it) | `internal/hwid`, `engine/hardware.go`, `cmd/foxsync/hardware.go` | 99 |
 | all computers for administrators, blocking | `worker/src/{hardware,devicesAdmin}.ts`, `routes/devices.ts`; `ui/src/views/admin/Device*.tsx` (also the refused ones), `deviceParts.tsx`, `SettingsKey.tsx` (making and setting SETTINGS_KEY, also on the mail page); `cmd/foxsync/admin_devices.go`; `scripts/e2e-devices.sh` | 99 |
 | doctor | `internal/doctor`, `scripts/doctor.sh`, `doctor.ps1` | 60 |
@@ -52,10 +57,13 @@ is the index of all sections. It grew by release: a later section wins over an e
 | invitations, the Cloudflare login list, reading a file of people | `worker/src/{invites,inviteMail,inviteState,accessList,listConnection,listApi}.ts`, `ui/src/csv.ts`, `ui/src/views/admin/{Invites,InviteFile,ListConnect}.tsx`; `e2e-invites.sh`, `e2e-connect.sh` | 100 |
 | mail settings, SMTP client, smtp2go API, mail queue | `worker/src/{mail,smtp,smtpSocket,mailApi,mailQueue}.ts`, `routes/mail.ts`; page `ui/src/views/admin/Mail.tsx`; `e2e-mail.sh` | 98 |
 | storage limits, retention, cleanup | `worker/src/{quota,retention,gc,prune,fold}.ts` | 32-34 |
+| storage pages (bar per account, profile, group), "Clean up now" | `worker/src/{prune,retention,retentionAdmin}.ts`, `ui/src/views/admin/{Storage,StorageBar}.tsx`, `cmd/foxsync/admin_backup.go` | 110 |
 | removing deleted profiles, start over with a new key | `worker/src/{purge,startover}.ts`, `ui/src/views/{RemoveDeleted,NewKey}.tsx` | 93 |
 | diagnostics (optional module) | `internal/diag`, `worker/src/diag`, `routes/diag.ts`, `ui/src/views/Diagnostics.tsx`, `views/admin/Diagnostics.tsx` | 101 |
 | health, Repair, how a computer stands | `internal/health`, `worker/src/health.ts`, `ui/src/health.ts`, `views/health.tsx` | 106 |
 | a release for Linux only (no Windows programs) | `worker/src/{target,agent,setupFiles}.ts`, `release.sh --linux-only`, `ui/src/linuxonly.tsx`; `scripts/e2e-linuxonly.sh` | 107 |
+| privacy notice, "I have read it", download of own data; a new table needs a row | `worker/src/{privacy,privacyData}.ts`, `routes/privacy.ts`, `ui/src/views/privacy.tsx`, `internal/{api,localui}/privacy.go`, `cmd/foxsync/privacy.go`; `scripts/e2e-privacy.sh` | 113 |
+| time limits (audit 12 months, removed computers 90 days), deleting one's own account | `worker/src/{retire,accountDelete,deleteCode}.ts`, `routes/deletion.ts`, `ui/src/views/privacy.tsx`; `test/workers/limits.test.ts` | 117 |
 | database | `worker/migrations` (applied by the Worker itself) | 15 |
 
 ## Checks

@@ -31,16 +31,20 @@ import (
 
 type LocalProfile struct {
 	discover.Profile
-	InUse     bool              `json:"in_use"`
-	InUseWhy  string            `json:"in_use_why,omitempty"`
-	Legacy    bool              `json:"legacy,omitempty"`
-	LogicalID string            `json:"logical_id,omitempty"`
-	Logical   string            `json:"logical_name,omitempty"`
-	Guard     *state.GuardEntry `json:"guard,omitempty"`
+	InUse     bool                `json:"in_use"`
+	InUseWhy  string              `json:"in_use_why,omitempty"`
+	Legacy    bool                `json:"legacy,omitempty"`
+	LogicalID string              `json:"logical_id,omitempty"`
+	Logical   string              `json:"logical_name,omitempty"`
+	Guard     *state.GuardEntry   `json:"guard,omitempty"`
+	NoDelete  string              `json:"no_delete,omitempty"`     // why there is no Delete for it (Chromium family)
+	Store     *StoreStatus        `json:"store,omitempty"`         // extensions from a store (linked Chromium profiles)
+	History   *OtherHistoryStatus `json:"other_history,omitempty"` // the history of other browsers (linked Chromium profiles)
 }
 
 // LocalProfileList is every discovered profile with its in-use, legacy and link state.
 func (e *Engine) LocalProfileList() ([]LocalProfile, error) {
+	e.FinishChromiumDeletes()
 	ps, err := e.LocalProfiles()
 	if err != nil {
 		return nil, err
@@ -48,13 +52,15 @@ func (e *Engine) LocalProfileList() ([]LocalProfile, error) {
 	guards, _ := e.St.Guard()
 	out := []LocalProfile{}
 	for _, p := range ps {
-		lp := LocalProfile{Profile: p}
+		lp := LocalProfile{Profile: p, NoDelete: ChromiumKeepReason(p, ps)}
 		if p.Exists {
 			lp.InUse, lp.InUseWhy = discover.InUse(p.Path)
 		}
 		lp.Legacy = p.Family == discover.Waterfox && strings.HasSuffix(p.Path, ".68-edition-default")
 		if m := e.Cfg.Mapping(p.Path); m != nil {
 			lp.LogicalID, lp.Logical = m.LogicalID, m.LogicalName
+			lp.Store = e.StoreStatusOf(*m)
+			lp.History = e.OtherHistoryOf(*m)
 		}
 		if g, ok := guards[p.Path]; ok {
 			g := g
@@ -991,6 +997,10 @@ func (e *Engine) Content(ctx context.Context, lid, layer, snap string) (*LayerCo
 		Prefs: []PrefRow{}, Bookmarks: []*BookmarkNode{}, Extensions: []ExtRow{}, Files: []FileRow{}}
 	names := make([]string, 0, len(man.Prefs))
 	for n := range man.Prefs {
+		if isStorePref(n) || snapshot.IsSitePref(n) || snapshot.IsHistoryPref(n) {
+			c.PrefCount--
+			continue
+		}
 		names = append(names, n)
 	}
 	sort.Strings(names)

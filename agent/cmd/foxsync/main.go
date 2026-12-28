@@ -103,13 +103,19 @@ usage: foxsync <command> [flags]
                                       came down; without a profile every linked profile is synced.
                                       --all-computers: then also ask your other computers to sync now
   inspect <profile> [--snapshot id]   list what a snapshot contains (paths, pref names, no values)
+  history [<local-profile>] [--other-browsers on|off]
+                                      Chrome-family profiles: add the history of a synced profile's other
+                                      browsers to each one (for all its computers; off unless switched on)
+  extensions [<local-profile>] [--auto on|off]
+                                      extensions from a browser's store in Chrome-family profiles: which are
+                                      installed here, and whether they install themselves
   profile create --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge|opera|operagx --name <name> [--root <dir>]
                                       a new, empty browser profile (registered in profiles.ini)
   profile copy <synced-profile> --family firefox|waterfox|chromium|chrome|brave|vivaldi|edge|opera|operagx --name <name> [--root <dir>]
                                       one-time, unlinked copy of a synced profile into a new local profile
   profile delete <local-profile> --yes [--name <exact name>] [--also-server] [--no-open]
                                       move a local profile's folder to foxsync's trash (never removed), take it
-                                      out of profiles.ini and unlink it; refused while the browser runs it.
+                                      out of the browser's list and unlink it; refused while the browser runs it.
                                       --also-server also prints (and opens, unless --no-open) the web app page
                                       where you confirm deleting the synced copy from the server
   notices [--dismiss <id>|--all]      synced profiles that were deleted on the server: this computer unlinked its
@@ -195,6 +201,10 @@ usage: foxsync <command> [flags]
                                       conflicts, and says what to do about each problem. Changes nothing, except that a missing
                                       or doubled menu entry is put right. Exit status:
                                       0 everything fine, 1 warnings only, 2 something is wrong
+  privacy [read]                      what the server stores about you; "read" says you have read it
+  export [--out <file>]               save everything the server holds about your account
+  account delete                      delete your account: opens the website, where you sign in (if the server
+                                      allows it; nothing is deleted from here)
   diagnostics [off|errors|detailed|show]
                                       whether your account sends diagnostics (which step failed, how often; never
                                       names, paths or messages); show: the last events exactly as they were sent
@@ -314,6 +324,12 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdUninstall(ctx, st, rest, in, out)
 	case "update":
 		return diagUpdated(st, rest, cmdUpdate(ctx, st, rest, out, errw))
+	case "privacy":
+		return cmdPrivacy(ctx, st, rest, out)
+	case "account":
+		return cmdAccount(ctx, st, rest, out)
+	case "export":
+		return cmdExport(ctx, st, rest, out)
 	case "diagnostics":
 		return cmdDiagnostics(ctx, st, rest, out)
 	case "repair":
@@ -337,7 +353,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		err := engine.Unlock(ctx, st, k, engine.EnrollOpts{Out: out, Err: errw})
 		// a computer that got the key only now was not asked when it was set up
 		if f, ok := in.(*os.File); err == nil && ok && isTTY(f) {
-			err = diagAsk(ctx, st, in, out)
+			if err = privacyAsk(ctx, st, in, out); err == nil {
+				err = diagAsk(ctx, st, in, out)
+			}
 		}
 		return err
 	case "recovery-key":
@@ -677,6 +695,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 			}
 		}
 		return e.Inspect(ctx, ms, *snap)
+	case "history":
+		return cmdHistory(e, rest, out)
+	case "extensions":
+		return cmdExtensions(e, rest, out)
 	case "profile":
 		return cmdProfile(ctx, e, rest, in, out)
 	case "trash":
@@ -893,10 +915,12 @@ func cmdEnroll(ctx context.Context, st *state.State, args []string, in io.Reader
 	err := engine.Enroll(ctx, st, engine.EnrollOpts{
 		Server: *server, Name: *name, RecoveryKey: key, FirstDevice: *first, Force: *force,
 		WaitKey: *wait, PollEvery: *poll, In: in, Out: out, Err: errw,
-		Interactive: terminal,
+		Interactive: terminal, After: &in,
 	})
 	if err == nil && terminal {
-		err = diagAsk(ctx, st, in, out)
+		if err = privacyAsk(ctx, st, in, out); err == nil {
+			err = diagAsk(ctx, st, in, out)
+		}
 	}
 	return err
 }
@@ -1419,7 +1443,7 @@ func printUnreadable(out io.Writer, home string, extra []discover.Root) {
 // printNotYet says what a Chrome-family profile does not take along yet.
 func printNotYet(out io.Writer, browser string) {
 	if discover.IsChromium(browser) {
-		fmt.Fprintln(out, "  not synced yet for Chrome-family browsers: extensions, passwords, sign-ins (cookies) and open tabs")
+		fmt.Fprintln(out, "  not synced yet for Chrome-family browsers: passwords, sign-ins (cookies), open tabs and the data of extensions")
 	}
 }
 
@@ -1537,6 +1561,7 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	if platform.Starter(exePath) {
 		opts.Uninstall = nil
 	}
+	pageRepair(st, &opts) // Linux: Repair and Remove on the page (DESIGN section 114)
 	var srv *localui.Server
 	var err error
 	if *resume {
@@ -2003,6 +2028,109 @@ func cmdSettings(ctx context.Context, e *engine.Engine, args []string, out, errw
 	return nil
 }
 
+// cmdExtensions: the extensions from a browser's store of the linked Chrome-family profiles, and the switch for
+// installing them by itself (design 112).
+// itemKind is the word for a store item.
+func itemKind(kind string) string {
+	if kind == "theme" {
+		return "theme"
+	}
+	return "extension"
+}
+
+func cmdExtensions(e *engine.Engine, args []string, out io.Writer) error {
+	const usage = "usage: foxsync extensions [<local-profile>] [--auto on|off]"
+	fs := flag.NewFlagSet("extensions", flag.ContinueOnError)
+	auto := fs.String("auto", "", "on or off: install them by themselves")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 || (*auto != "" && (*auto != "on" && *auto != "off" || len(pos) != 1)) {
+		return usageErr(usage)
+	}
+	ms := e.Cfg.Mappings
+	if len(pos) == 1 {
+		if ms, err = e.Mappings(pos[0]); err != nil {
+			return err
+		}
+	}
+	for _, m := range ms {
+		if *auto != "" {
+			if err := e.SetStoreAuto(m, *auto == "on"); err != nil {
+				return err
+			}
+		}
+		st := e.StoreStatusOf(m)
+		if st == nil {
+			continue
+		}
+		sw := "on"
+		if !st.Auto {
+			sw = "off"
+		}
+		fmt.Fprintf(out, "%s (%s), installing by itself: %s\n", m.LogicalName, m.Path, sw)
+		if st.Note != "" {
+			fmt.Fprintln(out, " ", st.Note)
+		}
+		for _, it := range st.Items {
+			state := map[string]string{engine.StoreInstalled: "installed", engine.StoreWaiting: "waiting for the browser's next start", engine.StoreByHand: "to be installed by hand"}[it.State]
+			name := it.Name
+			if name == "" {
+				name = "Unknown " + itemKind(it.Kind)
+			}
+			fmt.Fprintf(out, "  %s: %s  %s  %s\n", state, name, it.Link, it.Why)
+		}
+		if len(st.Items) == 0 {
+			fmt.Fprintln(out, "  no extensions from a store in this synced profile")
+		}
+	}
+	return nil
+}
+
+// cmdHistory: a synced profile's choice to share history between its Chrome-family browsers (design 115).
+func cmdHistory(e *engine.Engine, args []string, out io.Writer) error {
+	const usage = "usage: foxsync history [<local-profile>] [--other-browsers on|off]"
+	fs := flag.NewFlagSet("history", flag.ContinueOnError)
+	choice := fs.String("other-browsers", "", "on or off")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 || (*choice != "" && (*choice != "on" && *choice != "off" || len(pos) != 1)) {
+		return usageErr(usage)
+	}
+	ms := e.Cfg.Mappings
+	if len(pos) == 1 {
+		if ms, err = e.Mappings(pos[0]); err != nil {
+			return err
+		}
+	}
+	for _, m := range ms {
+		if *choice != "" {
+			if err := e.SetOtherHistory(m, *choice == "on"); err != nil {
+				return err
+			}
+		}
+		st := e.OtherHistoryOf(m)
+		if st == nil {
+			continue
+		}
+		sw := "off"
+		if st.On {
+			sw = "on"
+		}
+		fmt.Fprintf(out, "%s (%s), history of other browsers: %s\n", m.LogicalName, m.Path, sw)
+		if st.Note != "" {
+			fmt.Fprintln(out, " ", st.Note)
+		}
+	}
+	fmt.Fprint(out, "\nThe choice holds for the synced profile: all its browsers and computers, from their next sync. When on, pages\n"+
+		"visited in its other browsers are added to each one's history while it is closed. Chrome-family browsers only.\n"+
+		"Deleting a page does not delete it in browsers that already have it, but it is not passed on to others.\n")
+	return nil
+}
+
 // cmdProfile: foxsync profile create | copy | delete (the same engine calls as the GUI's profile management).
 func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
@@ -2090,11 +2218,15 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 			return usageErr("usage: foxsync profile delete <local-profile> --yes [--name <exact name>]")
 		}
 		if !*yes {
-			return usageErr("this moves the profile folder to foxsync's trash and removes it from profiles.ini; add --yes to do it")
+			return usageErr("this moves the profile folder to foxsync's trash and takes it out of the browser's profile list; add --yes to do it")
 		}
 		r, err := e.DeleteLocalProfile(pos[0], *name, *name != "")
 		if r != nil {
-			fmt.Fprintf(out, "deleted %s profile %q: folder moved to %s (profiles.ini saved as %s)\n", r.Family, r.Name, r.Trash, r.IniBackup)
+			list := "profiles.ini"
+			if discover.IsChromium(r.Family) {
+				list = "Local State"
+			}
+			fmt.Fprintf(out, "deleted %s profile %q: folder moved to %s (%s saved as %s)\n", r.Family, r.Name, r.Trash, list, r.IniBackup)
 			if r.StoreBackup != "" {
 				fmt.Fprintf(out, "  removed from the Profile Groups store (copy: %s)\n", r.StoreBackup)
 			}

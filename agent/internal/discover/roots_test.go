@@ -27,7 +27,7 @@ func TestRootsForWindows(t *testing.T) {
 func TestRootsForLinuxUnchanged(t *testing.T) {
 	home := filepath.Join(string(filepath.Separator), "u", "alice")
 	rs := rootsFor("linux", home, "")
-	if len(rs) != 6 || rs[0].Path != filepath.Join(home, ".mozilla", "firefox") || rs[4] != (Root{filepath.Join(home, ".waterfox"), Waterfox}) {
+	if len(rs) != 7 || rs[0].Path != filepath.Join(home, ".mozilla", "firefox") || rs[5] != (Root{filepath.Join(home, ".waterfox"), Waterfox}) {
 		t.Fatalf("linux roots changed: %v", rs)
 	}
 }

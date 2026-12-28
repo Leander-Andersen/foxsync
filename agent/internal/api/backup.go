@@ -16,3 +16,15 @@ func (c *Client) BackupPost(ctx context.Context, path string, in, out any) error
 	_, err := c.jsonCall(ctx, "POST", "/api/admin/backup/"+path, in, out, 200)
 	return err
 }
+
+// AccountStorageGet reads where an account's stored bytes are (an administrator's computer).
+func (c *Client) AccountStorageGet(ctx context.Context, account string, out any) error {
+	_, err := c.jsonCall(ctx, "GET", "/api/admin/accounts/"+account+"/storage", nil, out, 200)
+	return err
+}
+
+// AccountCleanup deletes what the backup settings no longer keep, for one account or one profile of it.
+func (c *Client) AccountCleanup(ctx context.Context, account string, in, out any) error {
+	_, err := c.jsonCall(ctx, "POST", "/api/admin/accounts/"+account+"/cleanup", in, out, 200)
+	return err
+}

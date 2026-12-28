@@ -21,6 +21,7 @@ export const ACTIONS = {
   "account.merge": { area: "accounts", label: "Accounts merged" },
   "account.quota": { area: "accounts", label: "Storage limit changed" },
   "account.rename": { area: "accounts", label: "Account renamed" },
+  "account.self_delete": { area: "accounts", label: "Deleting one's own account switched on or off" },
   "account.update_channel": { area: "accounts", label: "Account's update channel changed" },
   "access_list.add": { area: "accounts", label: "Added to the login list" },
   "access_list.remove": { area: "accounts", label: "Removed from the login list" },
@@ -69,6 +70,7 @@ export const ACTIONS = {
 
   "min_main_version.clear": { area: "updates", label: "Minimum version removed" },
   "min_main_version.set": { area: "updates", label: "Minimum version set" },
+  "privacy.set": { area: "server", label: "Who is responsible for privacy changed" },
   "update_channel.set": { area: "updates", label: "Update channel changed" },
   "update_target.clear": { area: "updates", label: "Update version lock removed" },
   "update_target.rollback": { area: "updates", label: "Rolled back to a version" },

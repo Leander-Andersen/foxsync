@@ -340,7 +340,7 @@ export function DeleteLocalDialog({ lp, onClose, onDone }: { lp: LocalProfile; o
             </div>
           </div>
         )}
-        <p class="small muted">The browser must be closed. A copy of profiles.ini (and of the Profile Groups store, if the browser has one) is kept next to it.</p>
+        <p class="small muted">The browser must be closed. {isChromiumBrowser(lp.family) ? "A copy of its profile list (Local State) is kept next to it." : "A copy of profiles.ini (and of the Profile Groups store, if the browser has one) is kept next to it."}</p>
       </div>
     </ConfirmDialog>
   );

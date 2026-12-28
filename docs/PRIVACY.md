@@ -1,8 +1,38 @@
-# Privacy: invitations and mail, server logs, diagnostics
+# Privacy: what a foxsync server stores
 
-What a foxsync server stores when an administrator invites people, what its logs keep and what diagnostics collects. It
-does not yet cover everything a server stores (accounts, computers, the encrypted profiles). It describes the software; whoever runs a server decides the rest and answers for it. It is not legal
-advice.
+The table and the notice the server itself shows are at `/privacy` on the server (design section 113). It describes the
+software; whoever runs a server decides the rest and answers for it. It is not legal advice.
+
+The server cannot read what you sync: it is encrypted on your computers with keys the server never sees unlocked.
+
+## Everything that is stored
+
+<!-- table -->
+| What | What for | Legal basis | Where | How long | Who can see it | Unreadable to the server | Deleted by |
+|---|---|---|---|---|---|---|---|
+| Your email address, the name of your account, when you first and last signed in, and the number your sign-in service gives you | To know who may use the account | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | As long as the account, earlier addresses of it included | You and the administrators | No | Deleting the account (yourself where the server allows it, or an administrator) |
+| A request for an account: your email address, when, and who decided | So an administrator can let you in | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | Approved: as long as the account. Refused or not answered: 90 days | The administrators | No | The nightly clean-up, or deleting the account |
+| An invitation: the invited email address (and a second one, if given), name, who invited, what became of the mail | To give that person, and nobody else, an account | Legitimate interest: keeping the service safe and working (art. 6(1)(f)) | Database (Cloudflare D1, EU) | Used: as long as the account. Withdrawn or expired (after 30 days): 90 days more, longer while the address is still on the login list | The administrators | No | The background job, or deleting the account |
+| Addresses put on, or to be put on or taken off, the Cloudflare login list | Only listed addresses reach the website | Legitimate interest: keeping the service safe and working (art. 6(1)(f)) | Database (Cloudflare D1, EU) and Cloudflare Access | Until the entry is taken off the list | The administrators | No | Taking the entry off, or deleting the account |
+| Each computer you connect: its name, public key, operating system, foxsync version, when it was last seen and last synced | To sync with your computers and to show them to you | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | While connected, and 90 days after removal (a blocked computer: as long as it is blocked) | You and the administrators | No | The nightly clean-up, or deleting the account |
+| Connecting a computer: its name, a short code, the country the request came from and a keyed fingerprint of the IP address (not the address itself) | So you can tell the request is yours, and to stop guessing of codes | Legitimate interest: keeping the service safe and working (art. 6(1)(f)) | Database (Cloudflare D1, EU) | Deleted a day after the code runs out | You (country, name); nobody sees the fingerprint | No | The nightly clean-up, or deleting the account |
+| Login tokens of your computers (only their fingerprints) | So a computer does not have to sign in each time | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | Until they run out or the computer is removed | Nobody | Yes | Removing the computer, the nightly clean-up, deleting the account |
+| What you sync: bookmarks, history (with marks of deleted visits, so that they are not passed on), browser settings (with zoom levels and what you allowed or blocked per site), add-ons (in Chrome-family browsers their store ids and names) and their settings and data, as the sync rules allow | This is the service | Needed to give you the service (GDPR art. 6(1)(b)) | File storage (Cloudflare R2, EU) | As long as the backup rules keep a version; a deleted profile 30 days more | Only your own computers (with your keys). The server and the administrators cannot read it | Yes | The backup rules, removing a deleted profile, starting over, deleting the account |
+| About what you sync: profile names, browser family, when each version was made, by which computer and how large it is | To list your profiles and versions and to restore one | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | Versions as the backup rules say; a deleted profile 30 days more. A note that a profile was removed stays with the account | You and the administrators | No | The backup rules, removing a deleted profile, deleting the account |
+| What each computer reports about your profiles: the name of the profile on that computer, when it last synced, whether the browser is open, how many conflicts wait | So the website can show how your computers stand | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | The latest report only; goes with the profile or the account | You and the administrators | No | Removing the profile, deleting the account |
+| Your encryption keys, locked so that only your computers or your recovery key can open them, and which computer has which | So a new computer can read your data | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | As long as the account | The server stores them but cannot open them | Yes | Starting over, deleting the account |
+| Keyed fingerprints of a computer's hardware (network card, disk, mainboard), never the numbers themselves | So a computer an administrator blocked cannot simply connect again | Legitimate interest: keeping the service safe and working (art. 6(1)(f)) | Database (Cloudflare D1, EU) | While connected, and 90 days after removal. A block keeps its own copy until it is lifted | Nobody sees the fingerprints | Partly | The clean-up after 90 days, lifting a block, deleting the account (a block stays, without your account) |
+| A one-time code mailed to you before you delete your own account: a keyed fingerprint of it, when it was asked for and how often it was tried | So that nobody else can delete your account from a browser you left signed in | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | A day at most | Nobody | Yes | The nightly clean-up, or deleting the account |
+| How much storage your account uses, per day, and how many versions were saved today | Storage limits and graphs | Legitimate interest: keeping the service safe and working (art. 6(1)(f)) | Database (Cloudflare D1, EU) | Daily figures 400 days; the daily counter 2 days | You and the administrators | No | The nightly clean-up, deleting the account |
+| Backup rules and groups your profiles belong to, and waiting changes to them | To know which versions to keep | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | As long as the account; past changes 7 days | You and the administrators | No | Deleting the account |
+| A log of changes: who did what and when (email address of the person or the computer's id) | Security: to see who changed what | Legitimate interest: keeping the service safe and working (art. 6(1)(f)) | Database (Cloudflare D1, EU) | 12 months. When an account is deleted its lines stay until then, without the person | The administrators | No | The nightly clean-up; deleting the account removes the person from the lines |
+| That an account was deleted: counts, times and the administrator | To finish a deletion and to show it happened | A legal duty (art. 6(1)(c)) | Database (Cloudflare D1, EU) | No time limit; addresses and ids are cleared when it is done | The administrators | No | Not deleted |
+| What a computer's own check found: fixed codes (for example 'background sync is not running') and since when. No text, names or addresses | To tell you when foxsync on a computer does not work | Needed to give you the service (GDPR art. 6(1)(b)) | Database (Cloudflare D1, EU) | The latest report only; goes with the computer | You and the administrators | No | With the removed computer, or deleting the account |
+| Diagnostics, only if you say yes: what failed or was slow, with versions, system, browser, counts and durations from fixed lists. No file names, addresses or texts | To find and fix faults | Your consent, which you can take back at any time (art. 6(1)(a)) | A separate database (Cloudflare D1, EU) | Events 14 days (database recovery can bring deleted rows back for up to 30 days). Your answer: as long as the account | The administrators | No | Switching diagnostics off, the nightly clean-up, deleting the account |
+| The server's own settings: mail account (password locked), who is responsible, release settings, random secrets. Holds the address of the administrator who changed a setting | To run the server | Legitimate interest: keeping the service safe and working (art. 6(1)(f)) | Database (Cloudflare D1, EU) | Until changed or removed | The administrators | Partly | An administrator; deleting that account removes their address |
+<!-- /table -->
+
+On your own computer and in your browser, and who else receives something: see the page on the server.
 
 ## Invitations: what is stored
 
@@ -49,6 +79,15 @@ own check found: codes from a fixed list (for example "a program file is missing
 sent only when something changed, at most every few minutes, and the server keeps the latest report only.
 You and your administrator see it. This is part of running the service, so it does not depend on
 your diagnostics choice.
+
+## What Chrome-family profiles add to the encrypted data
+
+The ids and names of extensions installed from a store, and of the active store theme, travel inside the encrypted
+profile data ([section 112](design/112-store-installs.md)), as does each browser's history. So do, for history between
+different browsers ([section 115](design/115-history-across-browsers.md)), the choice and marks of deleted visits: a
+hash of address and time and the day, kept at most 90 days, so that what was deleted is not passed on. The server can
+read none of this. A computer keeps the same marks and a record of the visits it has had (90 days). Extensions
+themselves are fetched by the browser from its store.
 
 ## Server logs
 

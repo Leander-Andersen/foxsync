@@ -280,6 +280,80 @@ check "status shows both browsers of the profile" bash -c "grep -q chromium $SCR
 $FS open Work --browser chrome --dry-run > $SCR/open.out 2>&1; rc=$?
 check "open for a browser that is not installed or not added says so" test $rc -ne 0
 
+echo "##### 10a. an extension from the store is set up on the other computer (design 112)"
+XID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+export FOXSYNC_HOME=$HOMEA
+pref $PA/Preferences set extensions.settings.$XID '{"location":1,"from_webstore":true}'
+$FS sync > $SCR/extA.out 2>&1
+export FOXSYNC_HOME=$HOMEB
+$FS sync > $SCR/extB.out 2>&1
+check "B got the file that names the store" grep -q clients2.google.com "$UB/External Extensions/$XID.json"
+$FS extensions > $SCR/extB.list 2>&1; cat $SCR/extB.list
+check "... and lists it as waiting for the browser" grep -q "waiting.*$XID" $SCR/extB.list
+
+echo "##### 10b. zoom and site permissions travel, only the person's decisions (design 116)"
+SITE='https://site.example.org:443,*'
+export FOXSYNC_HOME=$HOMEA
+pref $PA/Preferences set partition.default_zoom_level.x 1.2239010857415449
+pref $PA/Preferences set profile.content_settings.exceptions.notifications "{\"$SITE\":{\"setting\":2,\"last_modified\":\"1\"}}"
+pref $PA/Preferences set profile.content_settings.exceptions.usb_chooser_data "{\"$SITE\":{\"setting\":{\"serial\":\"SECRET-USB\"}}}"
+$FS sync > $SCR/siteA.out 2>&1
+export FOXSYNC_HOME=$HOMEB
+$FS sync > $SCR/siteB.out 2>&1; cat $SCR/siteB.out
+check "B got the default zoom" grep -q '"default_zoom_level":{"x":1.2239010857415449}' $PB/Preferences
+check "... and the block for the site" grep -q '"notifications":{"https://site.example.org:443,\*":{"last_modified":"[0-9]*","setting":2}}' $PB/Preferences
+check "... but nothing about a device" bash -c "! grep -q SECRET-USB $PB/Preferences"
+$FS sync > $SCR/siteB2.out 2>&1
+check "a second sync finds nothing changed" grep -q '0 uploaded, 0 downloaded' $SCR/siteB2.out
+pref $PB/Preferences set profile.content_settings.exceptions.notifications '{}'
+$FS sync > $SCR/siteB3.out 2>&1
+export FOXSYNC_HOME=$HOMEA
+$FS sync > $SCR/siteA2.out 2>&1; cat $SCR/siteA2.out
+check "the block removed on B is removed on A" bash -c "! grep -q '\"notifications\":{\"https://site' $PA/Preferences"
+check "... and A's device permission stays" grep -q SECRET-USB $PA/Preferences
+
+echo "##### 10c. history from another browser, only when chosen (design 115)"
+cat > $SCR/visit.py <<'PY'
+import sqlite3, sys, time
+f, url, ago = sys.argv[1], sys.argv[2], int(sys.argv[3])
+d = sqlite3.connect(f)
+d.executescript("""CREATE TABLE IF NOT EXISTS meta(key LONGVARCHAR NOT NULL UNIQUE PRIMARY KEY, value LONGVARCHAR);
+INSERT OR IGNORE INTO meta VALUES ('version','70'),('last_compatible_version','16');
+CREATE TABLE IF NOT EXISTS urls(id INTEGER PRIMARY KEY AUTOINCREMENT,url LONGVARCHAR,title LONGVARCHAR,visit_count INTEGER DEFAULT 0 NOT NULL,typed_count INTEGER DEFAULT 0 NOT NULL,last_visit_time INTEGER NOT NULL,hidden INTEGER DEFAULT 0 NOT NULL);
+CREATE TABLE IF NOT EXISTS visits(id INTEGER PRIMARY KEY AUTOINCREMENT,url INTEGER NOT NULL,visit_time INTEGER NOT NULL,from_visit INTEGER,transition INTEGER DEFAULT 0 NOT NULL,visit_duration INTEGER DEFAULT 0 NOT NULL);""")
+t = (int(time.time()) - ago + 11644473600) * 1000000
+i = d.execute("insert into urls(url,title,visit_count,last_visit_time) values(?,?,1,?)", (url, url, t)).lastrowid
+d.execute("insert into visits(url,visit_time,transition) values(?,?,805306368)", (i, t)); d.commit()
+PY
+has() { python3 -I -c "import sqlite3,sys;sys.exit(0 if sqlite3.connect(sys.argv[1]).execute('select count(*) from urls where url=?',(sys.argv[2],)).fetchone()[0] else 1)" "$1" "$2"; }
+has_not() { ! has "$@"; }
+[ -f $PB/History ] || python3 -I $SCR/visit.py $PB/History https://example.org/own-b 100
+export FOXSYNC_HOME=$HOMEA
+python3 -I $SCR/visit.py "$BRAVE/Profile 1/History" https://example.org/from-brave 60
+$FS sync > $SCR/histA.out 2>&1
+export FOXSYNC_HOME=$HOMEB
+$FS sync > $SCR/histB0.out 2>&1
+check "off unless chosen: nothing from Brave arrives" has_not $PB/History https://example.org/from-brave
+$FS history $PB --other-browsers on > $SCR/histon.out 2>&1; cat $SCR/histon.out
+$FS sync > $SCR/histB1.out 2>&1; cat $SCR/histB1.out
+check "chosen: the visit made in Brave is in Chromium's history" has $PB/History https://example.org/from-brave
+python3 -I -c "
+import sqlite3
+d=sqlite3.connect('$PB/History')
+d.execute(\"delete from visits where url in (select id from urls where url='https://example.org/from-brave')\"); d.execute(\"delete from urls where url='https://example.org/from-brave'\"); d.commit()"
+export FOXSYNC_HOME=$HOMEA
+python3 -I $SCR/visit.py "$BRAVE/Profile 1/History" https://example.org/later-in-brave 30
+$FS sync > $SCR/histA2.out 2>&1
+export FOXSYNC_HOME=$HOMEB
+$FS sync > $SCR/histB2.out 2>&1; cat $SCR/histB2.out
+check "a later visit arrives" has $PB/History https://example.org/later-in-brave
+check "the one deleted here stays deleted" has_not $PB/History https://example.org/from-brave
+
+check "the History before the addition is kept once, apart from the full backups" bash -c "[ \$(ls $HOMEB/.local/share/foxsync/backups/history-before-*.db.gz | wc -l) -eq 1 ]"
+export FOXSYNC_HOME=$HOMEA
+$FS history > $SCR/histA3.list 2>&1; cat $SCR/histA3.list
+check "the choice made on B holds on A" grep -q "history of other browsers: on" $SCR/histA3.list
+
 echo "##### 10. the browser is open at the first upload: History is held back, said so, and sent later"
 # FOXSYNC_BRAVE_BIN=<path of a brave binary> runs this part with Brave instead; the suite does not need Brave
 BR=chromium; BRBIN=$CHROMIUM; BRDIR=.config/chromium
@@ -320,7 +394,7 @@ sys.exit(0 if all(any(x.endswith('/'+w) for x in u) for w in sys.argv[2:]) else 
   wait_for 40 hist_locked $UC/Default/History || echo "History was never locked"
   export FOXSYNC_HOME=$HOMEC
   $FS link $UC/Default --new "Open" > $SCR/linkC.out 2>&1; cat $SCR/linkC.out
-  check "linking says what does not travel yet" grep -q 'not synced yet.*extensions, passwords' $SCR/linkC.out
+  check "linking says what does not travel yet" grep -q 'not synced yet.*passwords' $SCR/linkC.out
   $FS push > $SCR/pushC.out 2>&1; cat $SCR/pushC.out
   check "the first upload says History has not been sent" grep -q 'not sent yet: History' $SCR/pushC.out
   $FS status > $SCR/statusC.out 2>&1

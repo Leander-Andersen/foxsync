@@ -68,6 +68,9 @@ export function LocalProfiles() {
                           </a>{" "}
                           {p.default && <Pill level="neutral">Default</Pill>}
                           <Path path={p.path} />
+                          {p.no_delete && <div class="small muted nodelete" data-testid="no-delete">{p.no_delete}</div>}
+                          {p.store && p.store.items.length > 0 && <StoreList p={p} onDone={lp.reload} />}
+                          {p.other_history && <OtherHistory p={p} onDone={lp.reload} />}
                         </td>
                         <td data-label="State">
                           <LocalStatePills p={p} />
@@ -96,14 +99,16 @@ export function LocalProfiles() {
                               </button>
                             )}
                             {p.not_in_switcher && p.logical_id && !p.unregistered && <SwitcherButton p={p} onDone={lp.reload} />}
-                            <button
-                              class="btn sm ghost danger"
-                              disabled={!p.exists}
-                              onClick={() => setDeleting(p)}
-                              title={p.in_use ? "Close the browser first" : "Move this profile to the trash"}
-                            >
-                              Delete…
-                            </button>
+                            {!p.no_delete && (
+                              <button
+                                class="btn sm ghost danger"
+                                disabled={!p.exists}
+                                onClick={() => setDeleting(p)}
+                                title={p.in_use ? "Close the browser first" : "Move this profile to the trash"}
+                              >
+                                Delete…
+                              </button>
+                            )}
                           </div>
                         </td>
                         <td class="chev-cell">
@@ -127,6 +132,75 @@ export function LocalProfiles() {
   );
 }
 
+const STORE_STATE = { installed: "Installed", waiting: "Waiting for the browser's next start", "by-hand": "Install by hand" };
+
+// StoreList: what the synced profile has from a browser's store, and the switch for installing it by itself. It sits
+// above the row's stretched link so that it can be used on its own.
+function StoreList({ p, onDone }: { p: LocalProfile; onDone: () => void }) {
+  const st = p.store!;
+  const open = st.items.filter((i) => i.state !== "installed").length;
+  const set = async (on: boolean) => {
+    try {
+      await local().setStoreAuto(p.path, on);
+    } catch (e) {
+      toast(String(e), true);
+    }
+    onDone();
+  };
+  return (
+    <details class="storelist small" data-testid="store-list">
+      <summary>
+        Extensions from the store: {st.items.length}
+        {open > 0 && `, ${open} not installed here`}
+      </summary>
+      <label class="row">
+        <input type="checkbox" checked={st.auto} onChange={(e) => void set((e.target as HTMLInputElement).checked)} />
+        <span>Install them by themselves</span>
+      </label>
+      {st.note && <p class="muted">{st.note}</p>}
+      <ul>
+        {st.items.map((i) => (
+          <li key={i.id}>
+            <span class="storestate">{STORE_STATE[i.state]}</span>{" "}
+            <a href={i.link} target="_blank" rel="noreferrer" title={`Store code: ${i.id}`}>
+              {i.name || (i.kind === "theme" ? "Unknown theme" : "Unknown extension")}
+            </a>
+            {i.kind === "theme" && i.name && <span class="muted"> (theme)</span>}
+            {i.why && <div class="muted">{i.why}</div>}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+// OtherHistory: the synced profile's choice to add the history of its other browsers, off unless switched on.
+function OtherHistory({ p, onDone }: { p: LocalProfile; onDone: () => void }) {
+  const h = p.other_history!;
+  const set = async (on: boolean) => {
+    try {
+      await local().setOtherHistory(p.path, on);
+    } catch (e) {
+      toast(String(e), true);
+    }
+    onDone();
+  };
+  return (
+    <details class="storelist small" data-testid="other-history">
+      <summary>History from other browsers: {h.on ? "on" : "off"}</summary>
+      <label class="row">
+        <input type="checkbox" checked={h.on} onChange={(e) => void set((e.target as HTMLInputElement).checked)} />
+        <span>Add the history of the other browsers</span>
+      </label>
+      <p class="muted">
+        Pages visited in the other browsers of this synced profile are added to each one's history while it is closed, on all its computers. Chrome-family browsers only. Deleting a page here does
+        not delete it in browsers that already have it, but it is not passed on to others.
+      </p>
+      {h.on && h.note && <p>{h.note}</p>}
+    </details>
+  );
+}
+
 export const localHref = (p: LocalProfile) => (p.logical_id && !p.unregistered ? `#/profile/${p.logical_id}` : `#/local/${encodeURIComponent(p.path)}`);
 
 function LocalStatePills({ p }: { p: LocalProfile }) {
@@ -138,7 +212,7 @@ function LocalStatePills({ p }: { p: LocalProfile }) {
       {p.empty && p.exists && <Pill level="neutral" title="Has no preferences or bookmarks: the browser never ran on it">Empty</Pill>}
       {p.unregistered && <Pill level="warn" title="This folder is not in the browser's profile list, so the browser does not show it">Not registered</Pill>}
       {p.guard && <Pill level="bad">Opened with {familyName(p.guard.seen)}</Pill>}
-      {p.exists && !p.in_use && !p.empty && !p.guard && !p.unregistered && <span class="muted small">Closed</span>}
+      {p.exists && !p.in_use && !p.empty && !p.guard && !p.unregistered && <span class="muted small nowrap">Closed</span>}
     </div>
   );
 }
@@ -207,10 +281,13 @@ export function LocalProfileDetail({ path }: { path: string }) {
                 Stop syncing…
               </button>
             )}
-            <button class="btn danger" data-testid="detail-delete" disabled={!p.exists} onClick={() => setDeleting(true)} title={p.in_use ? "Close the browser first" : "Move this profile to the trash"}>
-              Delete…
-            </button>
+            {!p.no_delete && (
+              <button class="btn danger" data-testid="detail-delete" disabled={!p.exists} onClick={() => setDeleting(true)} title={p.in_use ? "Close the browser first" : "Move this profile to the trash"}>
+                Delete…
+              </button>
+            )}
           </div>
+          {p.no_delete && <p class="small muted" data-testid="no-delete">{p.no_delete}</p>}
           {!p.logical_id && !p.unregistered && (
             <p class="muted small" style="margin-bottom:0">
               Sync creates a new synced profile from this one, or adds it to an existing one. Once it is synced you can also add it to the other browser or copy it from the synced profile's page.

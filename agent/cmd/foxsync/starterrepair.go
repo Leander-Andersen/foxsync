@@ -104,7 +104,10 @@ const updatedForFile = "starter.updated"
 
 // starterFirst runs before the handover; done means the program ends with code.
 func starterFirst(args []string, goos string) (code int, done bool) {
-	if goos != "windows" || !platform.Starter(exePath) {
+	if goos != "windows" {
+		return linuxStarterRepair(args)
+	}
+	if !platform.Starter(exePath) {
 		return 0, false
 	}
 	if len(args) > 1 || len(args) == 1 && args[0] != "gui" && args[0] != "repair" {

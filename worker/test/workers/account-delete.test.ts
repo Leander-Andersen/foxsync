@@ -83,6 +83,7 @@ async function person(shared: Blob, o: { admin?: boolean } = {}): Promise<Person
   const stmts: [string, ...unknown[]][] = [
     ["INSERT INTO key_verifier_votes (key_id, device_id, hash, created_at) VALUES (?1, ?2, 'h', 1)", keyId, d2],
     ["INSERT INTO key_endorsements (key_id, endorsed_by, account_id, endorsement, created_by_device, created_at) VALUES (?1, ?1, ?2, 'e', ?3, 1)", keyId, acc, d1],
+    ["INSERT INTO self_delete_codes (account_id, hash, expires_at, sent, created_at) VALUES (?1, 'x', 1, '[]', ?2)", acc, Date.now()],
     ["INSERT INTO account_retention (account_id, keep_last, updated_at, updated_by) VALUES (?1, 5, 1, ?2)", acc, ADMIN],
     ["INSERT OR IGNORE INTO usage_daily (account_id, day, used_bytes, snapshot_count) VALUES (?1, 1, 1, 1)", acc],
     ["INSERT OR IGNORE INTO backup_group_profiles (profile_id, group_id) VALUES (?1, 'group')", p1],

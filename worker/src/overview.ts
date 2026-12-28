@@ -170,7 +170,7 @@ export async function overview(env: Env, accountId: string, full: boolean, agent
     .bind(accountId),
     env.DB.prepare(
     `SELECT h.profile_id AS profile_id, h.layer AS layer, h.snapshot_id AS head, s.created_at AS created_at, s.size AS size, h.updated_at AS updated_at,
-            s.device_id AS device_id, d.name AS device_name
+            s.device_id AS device_id, CASE WHEN d.id IS NULL AND s.device_id IS NOT NULL THEN 'a removed computer' ELSE d.name END AS device_name
        FROM layer_heads h JOIN profiles p ON p.id = h.profile_id AND p.account_id = ?1
        LEFT JOIN snapshots s ON s.id = h.snapshot_id
        LEFT JOIN devices d ON d.id = s.device_id LIMIT 5000`,
@@ -376,7 +376,7 @@ export async function awaitingKey(env: Env, dev: DeviceCtx): Promise<Response> {
 }
 
 const SNAP_PAGE_COLS =
-  "s.id AS id, s.profile_id AS profile_id, s.layer AS layer, s.parent_id AS parent_id, s.merge_parent_id AS merge_parent_id, s.device_id AS device_id, d.name AS device_name, s.created_at AS created_at, s.size AS size";
+  "s.id AS id, s.profile_id AS profile_id, s.layer AS layer, s.parent_id AS parent_id, s.merge_parent_id AS merge_parent_id, s.device_id AS device_id, CASE WHEN d.id IS NULL THEN 'a removed computer' ELSE d.name END AS device_name, s.created_at AS created_at, s.size AS size";
 
 /** Snapshot history of one layer, newest first, paged with ?before=<snapshot id>&limit=. */
 export async function snapshotPage(env: Env, accountId: string, pid: string, layerRaw: string, url: URL, withManifest: boolean): Promise<Response> {

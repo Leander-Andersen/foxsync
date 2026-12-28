@@ -12,7 +12,7 @@ export const HEALTH_WHY = [
   "other", "crashed", "offline", "timeout", "server_error", "refused", "login_refused", "account_disabled", "too_old",
   "quota", "disk_full", "no_permission", "blocked", "program_missing", "program_changed", "file_missing",
   "file_unreadable", "db_locked", "db_damaged", "browser_running", "changed_meanwhile", "key_missing", "bad_download",
-  "conflict", "slow",
+  "conflict", "slow", "switched_off",
 ];
 
 export interface HealthCode {

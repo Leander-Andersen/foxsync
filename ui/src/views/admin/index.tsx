@@ -1,3 +1,4 @@
+import { ProfileStoragePage } from "./Storage";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Empty } from "../../ui";
 import { UpdateControl } from "../UpdateControl";
@@ -16,6 +17,7 @@ import { Invites } from "./Invites";
 import { Mail } from "./Mail";
 import { BlockSetup } from "./SettingsKey";
 import { Signups } from "./Signups";
+import { PrivacyAdmin, PrivacyTodo } from "../privacy";
 import { Default } from "./backup/Default";
 import { Groups } from "./backup/Groups";
 import { Profiles } from "./backup/Profiles";
@@ -61,6 +63,7 @@ const MENU: { heading: string; items: Item[] }[] = [
     heading: "Server",
     items: [
       { page: "mail", label: "Mail" },
+      { page: "privacy", label: "Privacy" },
       { page: "audit", label: "Audit log" },
       { page: "diagnostics", label: "Diagnostics" },
     ],
@@ -88,7 +91,8 @@ export function Admin({ parts }: { parts: string[] }) {
       {/* the deletions belong to Accounts */}
       <AdminNav page={page === "deletions" ? "accounts" : page} />
       <div class="admin-page">
-        <View page={page} id={parts[2]} />
+        <PrivacyTodo key={page} page={page} />
+        <View page={page} id={parts[2]} sub={parts[3]} />
       </div>
     </div>
   );
@@ -145,12 +149,12 @@ function AdminNav({ page }: { page: string }) {
   );
 }
 
-function View({ page, id }: { page: string; id: string | undefined }) {
+function View({ page, id, sub }: { page: string; id: string | undefined; sub: string | undefined }) {
   switch (page) {
     case "installers":
       return <Installers />;
     case "accounts":
-      return id ? <AccountDetail id={id} /> : <Accounts />;
+      return id && sub ? <ProfileStoragePage account={id} profile={sub} /> : id ? <AccountDetail id={id} /> : <Accounts />;
     case "diagnostics":
       return <DiagAdmin />;
     case "deletions":
@@ -173,6 +177,8 @@ function View({ page, id }: { page: string; id: string | undefined }) {
       return <Groups />;
     case "backup/default":
       return <Default />;
+    case "privacy":
+      return <PrivacyAdmin />;
     case "mail":
       return <Mail />;
     case "audit":

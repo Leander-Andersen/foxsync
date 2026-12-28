@@ -160,13 +160,32 @@ export interface Rows<R> {
   total: number;
 }
 
+/** Where an account's stored bytes are; freeable is what "Clean up now" would delete. */
+export interface AccountStorage {
+  account: { id: string; name: string };
+  used_bytes: number;
+  limit_bytes: number | null;
+  parts: { profile_id: string; layer: string; now: number; older: number; freeable: number }[];
+  profiles: { id: string; name: string; deleted: boolean; versions: number; removable: number }[];
+  removable: number;
+  waiting_until: number | null;
+  newer_rules: boolean;
+}
+export interface GroupStorage {
+  accounts: { id: string; name: string; bytes: number }[];
+  /** profiles put in the group by themselves */
+  profiles: { id: string; name: string; account_id: string; account_name: string; bytes: number }[];
+}
+
 export interface BackupApi {
+  accountStorage(id: string): Promise<AccountStorage>;
+  groupStorage(id: string): Promise<GroupStorage>;
   /** storage limit override in bytes; null = back to the default */
   setQuota(id: string, bytes: number | null, confirm: Confirm): Promise<{ hold_until: number | null }>;
   retention(): Promise<RetentionConfig>;
   saveRetention(draft: RetentionDraft, confirm: Confirm): Promise<Saved>;
   /** prune (rules, then the storage limit) and collect blobs for one account now, using the stored policy */
-  cleanup(id: string): Promise<CleanupResult>;
+  cleanup(id: string, profile?: string | null): Promise<CleanupResult>;
 
   backupProfiles(q: ListQuery): Promise<Rows<ProfileRow>>;
   backupProfile(id: string): Promise<ProfileDetail>;
@@ -205,7 +224,9 @@ export function backupApi({ get, http }: Call): BackupApi {
     setQuota: (id, bytes, confirm) => http("PUT", A + `accounts/${enc(id)}/quota`, { quota_bytes: bytes, v: 2, ...confirm }),
     retention: () => get<RetentionConfig>(A + "retention"),
     saveRetention: (draft, confirm) => http<Saved>("PUT", A + "retention", { ...draft, v: 2, ...confirm }),
-    cleanup: (id) => http<CleanupResult>("POST", A + `accounts/${enc(id)}/cleanup`, {}),
+    cleanup: (id, profile) => http<CleanupResult>("POST", A + `accounts/${enc(id)}/cleanup`, profile ? { profile_id: profile } : {}),
+    accountStorage: (id) => get(A + `accounts/${enc(id)}/storage`),
+    groupStorage: (id) => get(B + `groups/${enc(id)}/storage`),
 
     backupProfiles: (q) => list(B + "profiles" + query(q), "profiles"),
     backupProfile: (id) => get(B + "profiles/" + enc(id)),
