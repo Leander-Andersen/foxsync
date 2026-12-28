@@ -207,6 +207,19 @@ label.field > .input { margin-top: var(--s1); font-weight: 400; }
 .stack > * + * { margin-top: var(--s3); }
 .install { margin-bottom: var(--s4); }
 table.t tr.why ul { margin: 0; }
+/* the diagnostics slider: a radio group drawn as one track with three positions */
+.levels { border: 0; margin: 0; padding: 0; min-width: 0; }
+.levels legend { padding: 0; margin-bottom: var(--s2); font-weight: 500; }
+.levels-track { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; max-width: 420px; padding: 3px; border: 1px solid var(--border); border-radius: 999px; }
+.levels-track.n2 { grid-template-columns: repeat(2, 1fr); }
+.levels-track label { position: relative; display: flex; justify-content: center; align-items: center; min-height: 44px; border-radius: 999px; cursor: pointer; }
+.levels-track label.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.levels-track input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.levels-track label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.diag-question { margin: 12px 0; }
+.diag-run { margin: 0; padding-left: 1.2em; }
+.diag-run li { overflow-wrap: anywhere; margin-bottom: var(--s1); }
+
 /* two equal answers, one of them chosen or none (diagnostics) */
 .answers { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); max-width: 420px; }
 .answers .btn { justify-content: center; text-align: center; }

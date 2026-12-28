@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -33,6 +34,33 @@ func TestEventHoldsNoText(t *testing.T) {
 	}
 	walk(reflect.TypeFor[Event](), "Event")
 	walk(reflect.TypeFor[Obs](), "Obs")
+	walk(reflect.TypeFor[Stage](), "Stage")
+	// every field of a step on the wire is a number, a word of a closed list, or an object of numbers
+	words := map[string][]string{"version": nil, "os_version": nil, "os": osNames, "arch": archNames, "browser": browserNames,
+		"family": familyNames, "layer": layerNames, "step": detailStepNames, "result": resultNames, "code": codeNames}
+	out, _ := json.Marshal(Stage{Step: 200, Result: 200, Family: 200, Layer: 200, Code: 200, Found: Counts{1, 2, 3, 4, 5}, Why: Why{1, 2, 3, 4}})
+	var sent map[string]any
+	if err := json.Unmarshal(out, &sent); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range sent {
+		switch x := v.(type) {
+		case float64:
+		case map[string]any:
+			for _, n := range x {
+				if _, ok := n.(float64); !ok {
+					t.Errorf("%s holds %v", k, n)
+				}
+			}
+		case string:
+			list, ok := words[k]
+			if !ok || list != nil && !slices.Contains(list, x) {
+				t.Errorf("%s = %q is not of a closed list", k, x)
+			}
+		default:
+			t.Errorf("%s is %T", k, v)
+		}
+	}
 	// a value outside the list is written as the list's "other", never as itself
 	b, _ := json.Marshal(Event{Step: 200, Code: 200, Browser: 200, Kind: 200, OS: 200, Arch: 200})
 	for _, want := range []string{`"step":"start"`, `"code":"other"`, `"browser":"none"`, `"os":"other"`, `"arch":"other"`} {
@@ -88,6 +116,8 @@ type fake struct {
 	asked    int
 	received []string
 	during   func()
+	steps    []json.RawMessage
+	stepsErr error
 }
 
 // answer is what the server says: a tag of the account and a mark of the answer always come with a choice.
@@ -119,9 +149,17 @@ func (f *fake) DiagState(context.Context) (*api.DiagState, error) {
 	}
 	return f.answer(), nil
 }
-func (f *fake) DiagChoice(ctx context.Context, on bool) (*api.DiagState, error) {
+func (f *fake) DiagChoice(ctx context.Context, on bool, _ bool) (*api.DiagState, error) {
 	f.say(map[bool]string{true: Yes, false: No}[on])
 	return f.DiagState(ctx)
+}
+func (f *fake) DiagDecline(ctx context.Context) (*api.DiagState, error) { return f.DiagState(ctx) }
+func (f *fake) DiagSteps(_ context.Context, _ int64, steps []json.RawMessage) error {
+	if f.stepsErr != nil {
+		return f.stepsErr
+	}
+	f.steps = append(f.steps, steps...)
+	return nil
 }
 func (f *fake) DiagSend(_ context.Context, answered int64, events []json.RawMessage) error {
 	if f.down {
@@ -262,5 +300,71 @@ func TestProgramChangedWithoutAnUpdate(t *testing.T) {
 	r.checkProgram(exe, "0.12.1")
 	if r.Queued() != 1 {
 		t.Error("a changed program was not noticed")
+	}
+}
+
+func TestDetailedStepsHaveTheirOwnQueueAndEnd(t *testing.T) {
+	ctx := context.Background()
+	r, now := rec(t)
+	f := &fake{state: api.DiagState{ServerOn: true}}
+	if _, err := r.Choose(ctx, f, true); err != nil {
+		t.Fatal(err)
+	}
+	// errors only: no step is kept, and an older server is never sent the choice of a level it would not know
+	r.Stage(Stage{Step: DetailScan})
+	if len(r.steps(r.cache()).Steps) != 0 || r.Detailed() {
+		t.Fatal("a step was kept at the errors level")
+	}
+	if _, err := r.SetLevel(ctx, f, LevelDetailed); !errors.Is(err, ErrNoLevels) {
+		t.Fatalf("older server: %v", err)
+	}
+	f.state.Levels, f.state.DetailUntil = true, now.Add(7*24*time.Hour).UnixMilli()
+	s, err := r.Refresh(ctx, f)
+	if err != nil || s.Level != LevelDetailed || !r.Detailed() {
+		t.Fatal(s.Level, err)
+	}
+	for range maxSteps + 10 {
+		r.Stage(Stage{Step: DetailScan, Found: Counts{Bookmarks: 200}})
+	}
+	r.Record(Obs{Step: StepPush, Code: CodeOffline})
+	if len(r.steps(r.cache()).Steps) != maxSteps || r.Queued() != 1 {
+		t.Fatalf("%d steps, %d events", len(r.steps(r.cache()).Steps), r.Queued())
+	}
+	*now = now.Add(time.Hour)
+	r.Flush(ctx, f)
+	if len(f.steps) != maxSteps || len(r.steps(r.cache()).Steps) != 0 || r.Queued() != 0 {
+		t.Fatalf("sent %d steps, %d left, %d events left", len(f.steps), len(r.steps(r.cache()).Steps), r.Queued())
+	}
+	// the day's limit of steps drops them; it does not hold up anything
+	r.Stage(Stage{Step: DetailScan})
+	f.stepsErr = &api.APIError{Status: 429}
+	*now = now.Add(time.Hour)
+	r.Flush(ctx, f)
+	if len(r.steps(r.cache()).Steps) != 0 || r.cache().Fails != 0 {
+		t.Fatal("kept steps over the limit")
+	}
+	// after 7 days the computer stops by itself, also without the server
+	*now = now.Add(8 * 24 * time.Hour)
+	r.Stage(Stage{Step: DetailScan})
+	if r.Detailed() || len(r.steps(r.cache()).Steps) != 0 || !r.Active() || r.Cached().Level != LevelErrors {
+		t.Fatal("detailed did not end")
+	}
+}
+
+// At the detailed level the first start of a new version is the last step of its update.
+func TestNewVersionStartedIsAStep(t *testing.T) {
+	r, now := rec(t)
+	f := &fake{state: api.DiagState{ServerOn: true, Levels: true, Choice: Yes, DetailUntil: now.Add(time.Hour).UnixMilli()}}
+	if _, err := r.Refresh(context.Background(), f); err != nil {
+		t.Fatal(err)
+	}
+	exe := t.TempDir() + "/foxsync"
+	if err := os.WriteFile(exe, []byte("one"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.checkProgram(exe, "0.13.0-b.3")
+	r.checkProgram(exe, "0.13.0-b.4")
+	if q := r.steps(r.cache()).Steps; len(q) != 1 || q[0].Step != DetailUpdateRestart {
+		t.Fatalf("%+v", q)
 	}
 }

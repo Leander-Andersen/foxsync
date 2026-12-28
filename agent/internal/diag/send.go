@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"time"
 
 	"foxsync/internal/api"
@@ -15,8 +16,10 @@ import (
 // Transport is the server's side of the module (*api.Client).
 type Transport interface {
 	DiagState(ctx context.Context) (*api.DiagState, error)
-	DiagChoice(ctx context.Context, on bool) (*api.DiagState, error)
+	DiagChoice(ctx context.Context, on, detailed bool) (*api.DiagState, error)
 	DiagSend(ctx context.Context, answered int64, events []json.RawMessage) error
+	DiagDecline(ctx context.Context) (*api.DiagState, error)
+	DiagSteps(ctx context.Context, answered int64, steps []json.RawMessage) error
 }
 
 var errOtherServer = errors.New("this computer is connected to another server now")
@@ -39,10 +42,24 @@ type Status struct {
 	Choice    string            `json:"choice"` // "on", "off" or "" (not answered)
 	Queued    int               `json:"queued"`
 	Sent      []json.RawMessage `json:"sent"`
+	Levels    bool              `json:"levels"` // the server offers the detailed level
+	// Level is "off", "errors", "detailed" or "" (not answered). DetailUntil and Asked are unix ms, 0 when not set.
+	Level       string `json:"level"`
+	DetailUntil int64  `json:"detail_until"`
+	Asked       int64  `json:"detail_request"`
 }
 
 func (r *Recorder) status(c cache) Status {
 	s := Status{Available: c.Available, ServerOn: c.ServerOn, Choice: c.Choice, Queued: r.Queued(), Sent: r.Sent()}
+	s.Levels, s.Asked = c.Levels, c.DetailAsked
+	switch {
+	case c.detailed(r.now()):
+		s.Level, s.DetailUntil = LevelDetailed, c.DetailUntil
+	case c.Choice == Yes:
+		s.Level = LevelErrors
+	case c.Choice == No:
+		s.Level = LevelOff
+	}
 	if s.Sent == nil {
 		s.Sent = []json.RawMessage{}
 	}
@@ -70,7 +87,9 @@ func (r *Recorder) learn(st *api.DiagState, err error) (cache, error) {
 	c.Available = !gone
 	if gone {
 		c.ServerOn, c.Choice, c.Answered = false, "", 0
+		c.Levels, c.DetailUntil, c.DetailAsked = false, 0, 0
 	} else {
+		c.Levels, c.DetailUntil, c.DetailAsked = st.Levels, st.DetailUntil, st.DetailAsked
 		c.ServerOn, c.Choice, c.Account, c.Answered = st.ServerOn, "", st.Account, 0
 		if st.Choice == Yes || st.Choice == No {
 			c.Choice, c.Answered = st.Choice, st.Answered
@@ -82,6 +101,9 @@ func (r *Recorder) learn(st *api.DiagState, err error) (cache, error) {
 	c.Since = min(c.Since, now)
 	if q := r.queue(c); len(q.Events) == 0 {
 		_ = os.Remove(r.path("queue.json"))
+	}
+	if q := r.steps(c); len(q.Steps) == 0 {
+		_ = os.Remove(r.path("steps.json"))
 	}
 	if werr := r.write("state.json", c); werr != nil && !c.active() {
 		_ = os.Remove(r.path("state.json")) // an old yes must not stay readable; removing works on a full disk
@@ -98,12 +120,51 @@ func (r *Recorder) Refresh(ctx context.Context, t Transport) (Status, error) {
 	return r.status(c), err
 }
 
+// Levels of an account. LevelErrors is a plain yes.
+const (
+	LevelOff      = "off"
+	LevelErrors   = "errors"
+	LevelDetailed = "detailed"
+)
+
+// ErrNoLevels: the server was not updated yet and knows only on and off.
+var ErrNoLevels = errors.New("this server has no detailed diagnostics yet")
+
 // Choose stores the person's answer in the account.
 func (r *Recorder) Choose(ctx context.Context, t Transport, on bool) (Status, error) {
 	if !r.sameServer(t) {
 		return r.Cached(), errOtherServer
 	}
-	c, err := r.learn(t.DiagChoice(ctx, on))
+	c, err := r.learn(t.DiagChoice(ctx, on, false))
+	return r.status(c), err
+}
+
+// Decline says no to the administrator's request for the detailed level; the answer stays as it is.
+func (r *Recorder) Decline(ctx context.Context, t Transport) (Status, error) {
+	if !r.sameServer(t) {
+		return r.Cached(), errOtherServer
+	}
+	c, err := r.learn(t.DiagDecline(ctx))
+	return r.status(c), err
+}
+
+// SetLevel is Choose with the three levels. Choosing detailed again renews it.
+func (r *Recorder) SetLevel(ctx context.Context, t Transport, level string) (Status, error) {
+	if !r.sameServer(t) {
+		return r.Cached(), errOtherServer
+	}
+	if level == LevelDetailed {
+		// an older server would take it for a plain yes: ask it first
+		st, err := t.DiagState(ctx)
+		if err != nil {
+			return r.Cached(), err
+		}
+		if !st.Levels {
+			c, _ := r.learn(st, nil)
+			return r.status(c), ErrNoLevels
+		}
+	}
+	c, err := r.learn(t.DiagChoice(ctx, level != LevelOff, level == LevelDetailed))
 	return r.status(c), err
 }
 
@@ -111,6 +172,7 @@ func (r *Recorder) Choose(ctx context.Context, t Transport, on bool) (Status, er
 const (
 	recheckOff  = 30 * time.Minute // the person may have said yes on the website
 	recheckNone = 24 * time.Hour   // the server has no diagnostics
+	recheckOn   = 10 * time.Minute // the account may have switched to the detailed level
 	maxWait     = 6 * time.Hour
 )
 
@@ -124,11 +186,16 @@ func (r *Recorder) due(c cache) bool {
 	if waiting(c.NextSend) || waiting(remembered) {
 		return false
 	}
-	if c.active() {
-		return r.Queued() > 0
+	if c.active() && (r.Queued() > 0 || len(r.steps(c).Steps) > 0) {
+		return true
 	}
 	every := recheckOff
-	if !c.Available && c.Checked != 0 {
+	switch {
+	case c.active() && !c.Levels:
+		return false // an older server: nothing to learn until something is sent
+	case c.active():
+		every = recheckOn
+	case !c.Available && c.Checked != 0:
 		every = recheckNone
 	}
 	if i := interval(); i < 5*time.Minute { // tests
@@ -170,7 +237,10 @@ func (r *Recorder) Flush(ctx context.Context, t Transport) {
 	written := r.schedule(false, false)
 	c, err := r.learn(t.DiagState(ctx))
 	if err == nil && written && c.active() {
-		err = r.send(ctx, t, c)
+		// errors first: the detailed steps never hold them up
+		if err = r.send(ctx, t, c); err == nil {
+			err = r.sendSteps(ctx, t, c)
+		}
 	}
 	r.schedule(err != nil, true)
 }
@@ -247,6 +317,61 @@ func (r *Recorder) send(ctx context.Context, t Transport, c cache) error {
 	q.Events = rest
 	if r.write("queue.json", q) == nil {
 		r.known(func(m *memory) { clear(m.sent) })
+	}
+	return nil
+}
+
+// sendSteps sends the waiting steps of the detailed level, in batches of the server's size.
+func (r *Recorder) sendSteps(ctx context.Context, t Transport, c cache) error {
+	for range maxSteps / stepBatch {
+		q := r.steps(c)
+		n := min(len(q.Steps), stepBatch)
+		if n == 0 {
+			return nil
+		}
+		raw := make([]json.RawMessage, n)
+		for i, s := range q.Steps[:n] {
+			b, err := json.Marshal(s)
+			if err != nil {
+				return err
+			}
+			raw[i] = b
+		}
+		err := t.DiagSteps(ctx, c.Answered, raw)
+		switch {
+		case api.IsStatus(err, 409): // switched off, answered anew or the 7 days ended
+			now, lerr := r.learn(t.DiagState(ctx))
+			if lerr == nil && !now.detailed(r.now()) {
+				_ = os.Remove(r.path("steps.json"))
+			}
+			return lerr
+		case api.IsStatus(err, 429), api.IsStatus(err, 404):
+			// the day's limit is reached (or a server without steps): these are dropped, not sent again and again
+		case err != nil:
+			return err
+		}
+		unlock, lerr := r.lock()
+		if lerr != nil {
+			return nil // sent again later: the server keeps each once
+		}
+		gone := map[uint64]bool{}
+		for _, s := range q.Steps[:n] {
+			gone[s.ID] = true
+		}
+		now := r.steps(r.cache())
+		now.Steps = slices.DeleteFunc(now.Steps, func(s Stage) bool { return gone[s.ID] })
+		if err == nil {
+			sent := append(r.Sent(), raw...)
+			if len(sent) > maxSent {
+				sent = sent[len(sent)-maxSent:]
+			}
+			_ = r.write("sent.json", sent)
+		}
+		werr := r.write("steps.json", now)
+		unlock()
+		if werr != nil {
+			return werr
+		}
 	}
 	return nil
 }

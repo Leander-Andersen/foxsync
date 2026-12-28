@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,14 +22,16 @@ type diagServer struct{ chosen chan bool }
 func (s diagServer) DiagState(context.Context) (*api.DiagState, error) {
 	return &api.DiagState{ServerOn: true, Account: "a"}, nil
 }
-func (s diagServer) DiagChoice(ctx context.Context, on bool) (*api.DiagState, error) {
+func (s diagServer) DiagChoice(ctx context.Context, on bool, _ bool) (*api.DiagState, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	s.chosen <- on
 	return &api.DiagState{ServerOn: true, Account: "a", Choice: diag.Yes, Answered: 1}, nil
 }
-func (s diagServer) DiagSend(context.Context, int64, []json.RawMessage) error { return nil }
+func (s diagServer) DiagDecline(ctx context.Context) (*api.DiagState, error)   { return nil, ctx.Err() }
+func (s diagServer) DiagSteps(context.Context, int64, []json.RawMessage) error { return nil }
+func (s diagServer) DiagSend(context.Context, int64, []json.RawMessage) error  { return nil }
 
 func diagHome(t *testing.T) *state.State {
 	t.Helper()
@@ -98,5 +101,32 @@ func TestDiagUpdateCheckIsItsOwnStep(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(dir, "queue.json"))
 	if !strings.Contains(string(b), `"step":"update_check"`) || strings.Contains(string(b), "update_install") {
 		t.Errorf("%s", b)
+	}
+}
+
+func TestAdminDiagnosticsIsShort(t *testing.T) {
+	var steps []json.RawMessage
+	for i := range 100 {
+		steps = append(steps, json.RawMessage(fmt.Sprintf(`{"computer":"PC%d","at":%d,"step":"scan","layer":"none","result":"ok","code":"","found":{"bookmarks":200},"duration_ms":%d}`, i%50, i, 100+i)))
+	}
+	steps = append(steps, json.RawMessage(`{"computer":"DESKTOP","at":1,"step":"upload","layer":"common","result":"ok","code":""}`))
+	errs := []json.RawMessage{json.RawMessage(`{"computer":"Work","at":1,"step":"push","code":"offline","count":3}`)}
+	rows, err := diagGroup(errs, steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 52 || rows[0].Computer != "Work" || rows[0].Times != 3 {
+		t.Fatalf("%d rows, first %+v", len(rows), rows[0])
+	}
+	for _, r := range rows {
+		if r.Computer == "PC0" && (r.Times != 2 || r.Found["bookmarks"] != 200 || r.Avg["duration_ms"] != 125) {
+			t.Errorf("grouped: %+v", r)
+		}
+		if r.Computer == "DESKTOP" && !strings.Contains(r.line(), "upload/common ok x1") {
+			t.Errorf("line: %s", r.line())
+		}
+		if r.Computer == "DESKTOP" && !strings.Contains(r.line(), "up nothing") {
+			t.Errorf("an upload of nothing is not said: %s", r.line())
+		}
 	}
 }

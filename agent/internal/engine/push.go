@@ -52,6 +52,8 @@ type LayerResult struct {
 	Changed       []string       // committing and waiting rounds: the names of what differs, never values
 	self          bool           // Changed holds only what may wait (section 80)
 	seen          *seenProfile
+	counts        diag.Counts // what a committed manifest holds (detailed diagnostics)
+	read          time.Duration
 	postponed     bool // merged, but the profile changed after it was read: not applied
 }
 
@@ -109,6 +111,7 @@ func joinComma(p []string) string {
 func (e *Engine) PushProfile(ctx context.Context, m state.Mapping) ([]LayerResult, error) {
 	start := time.Now()
 	base, berr := e.St.Base(m.Key(), "common")
+	ctx = e.diagBegin(ctx, m)
 	res, err := e.pushProfile(ctx, m)
 	// a first upload takes as long as the profile is large
 	e.diagDone(ctx, diag.StepPush, m, start, err, res, berr == nil && base == "")
@@ -178,11 +181,13 @@ func (e *Engine) pushProfile(ctx context.Context, m state.Mapping) ([]LayerResul
 
 func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.FileIndex, seen *seenProfile) ([]LayerResult, error) {
 	heads := e.headsAhead(ctx, m)
+	began := time.Now()
 	st, err := e.stage(m, idx)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot %s: %w", m.Path, err)
 	}
 	defer st.Cleanup()
+	e.diagScan(ctx, m, st, time.Since(began))
 	for _, w := range slices.Concat(st.Warnings, st.Notes) {
 		e.warnf("%s", w)
 	}
@@ -196,7 +201,12 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 	var conflicts []LayerResult
 	var tooOld error
 	for _, l := range layersOf(m) {
+		began := time.Now()
 		r, err := e.pushLayer(ctx, m, st, l, heads)
+		if err == nil || !errors.Is(err, errStaleIndex) {
+			r.Layer = l.Name
+			diagUpload(ctx, began, l.Target, r, err)
+		}
 		if err != nil {
 			if api.IsAgentTooOld(err) {
 				// the server refuses this version's commits: the other layers are still looked at, so one without local changes
@@ -274,7 +284,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			return res, err
 		}
 	}
+	packing := time.Now()
 	man, refs, asStaged, err := e.buildOnBase(ctx, st, l, baseM)
+	res.read = time.Since(packing)
 	if err != nil {
 		return res, err
 	}
@@ -474,6 +486,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		}
 		e.sentSelfChange(m, l.Name, res.Changed, res.self)
 		res.Status = StMerged
+		if diag.RunOf(ctx) != nil {
+			res.counts = diagCounts(man, diagHistory(m, st)) // what this computer brought to the merge
+		}
 		res.Snapshot, res.Head = mid, mid
 		res.Detail = "merged with remote head " + remote
 		return res, nil
@@ -523,6 +538,9 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 	e.dropPending(m, l.Name)
 	e.sentSelfChange(m, l.Name, res.Changed, res.self)
 	res.Status = StPushed
+	if diag.RunOf(ctx) != nil {
+		res.counts = diagCounts(man, diagHistory(m, st))
+	}
 	res.Snapshot = id
 	res.Head = id
 	return res, nil

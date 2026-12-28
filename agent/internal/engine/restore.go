@@ -88,12 +88,14 @@ type RestoreResult struct {
 // refuse if in use, back up first, then materialise common + native.
 func (e *Engine) RestoreProfile(ctx context.Context, m state.Mapping, o RestoreOpts) (*RestoreResult, error) {
 	start := time.Now()
+	ctx = e.diagBegin(ctx, m)
 	res, err := e.restoreProfile(ctx, m, o)
 	e.diagDone(ctx, diag.StepApply, m, start, err, nil, false)
 	return res, err
 }
 
 func (e *Engine) restoreProfile(ctx context.Context, m state.Mapping, o RestoreOpts) (*RestoreResult, error) {
+	start := time.Now()
 	ctx, unlock, lerr := e.lockProfile(ctx, m)
 	if lerr != nil {
 		return nil, lerr
@@ -258,6 +260,7 @@ func (e *Engine) restoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err := e.backupRest(m, untouched, alone, withCommon); err != nil {
 		return nil, fmt.Errorf("backup failed, nothing was changed but the list of containers: %w", err)
 	}
+	writing := time.Now()
 	res, err := materialise(snapshot.ApplyInput{
 		Same:      alone,
 		Bookmarks: own, BookmarksLate: func() { e.setBookmarksPending(m, true) },
@@ -273,6 +276,7 @@ func (e *Engine) restoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	if err != nil {
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
 	}
+	diagWritten(ctx, start, time.Since(writing), layers, res)
 	if cm := layers[policy.Common]; cm != nil && !isChromium(m) {
 		e.applyLook(m, cm.Look) // theme now, picker row now or once the browser is closed (section 45)
 	}

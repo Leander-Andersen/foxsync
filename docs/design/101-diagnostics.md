@@ -23,6 +23,47 @@ One rule above all: when it cannot be established that there is a yes now, nothi
 - The texts of website, app, terminal and README name everything sent, and that the administrator sees it with the name
   of the computer and of the account.
 
+## Three levels
+
+Each account is at **Off**, **Errors** (a plain yes, all this section says below) or **Detailed**. One control with three
+positions (a radio group drawn as a slider) in Settings of the website and the local app, saved with a button so that
+moving with the arrows changes nothing; `foxsync diagnostics off|errors|detailed` (`on` stays errors).
+
+- Detailed needs the person's own choice on that account, with the sentence of what it adds next to it. It goes back to
+  Errors by itself after 7 days, on the server and on the computer; choosing it again renews it.
+- An administrator sees every account's level and can ask for Detailed (audit log). The person is shown the question on
+  the overview, in Settings and by `foxsync diagnostics`, and says yes or no. Nothing else switches it on. The server
+  switch turns everything off.
+- A change of level gets a new mark, like a change of answer. A no deletes events and steps.
+- A computer asks the server for the level every 10 minutes (and at once when the app or the command is opened).
+- An older program says only on and off: it goes on as before. An older server sends no `levels`: Detailed is not offered.
+- Merged accounts choose Detailed again.
+
+### Steps of the detailed level
+
+`Stage` (`agent/internal/diag/detail.go`, `parseStep` in `fields.ts`), numbers and listed values only:
+
+| field | value |
+|---|---|
+| `time`, `version`, `os`, `os_version`, `arch`, `browser` | as in an event |
+| `family`, `layer` | `firefox`/`chromium`, `common`/`native`, or `none` |
+| `step` | `scan`, `upload`, `download`, `apply`, `push`, `pull`, `first_transfer`, `update_check`, `update_download`, `update_place`, `update_restart` |
+| `result`, `code` | `ok`, `nothing`, `failed`; the code list of events |
+| `run`, `seq` | a random number shared by one sync, and the order |
+| `found`, `left_out`, `uploaded`, `written` | counts of `bookmarks`, `history`, `settings`, `extensions`, `files` |
+| `why` | counts of `in_use`, `unreadable`, `excluded`, `too_large` |
+| `duration_ms`, `bytes`, `requests`, `parallel` | of the step, rounded |
+| `read_ms`, `encrypt_ms`, `server_ms`, `transfer_ms`, `apply_ms` | where the time went: reading and packing, sealing (added up over parallel uploads, so it can exceed the time that passed), waiting for answers, uploading or downloading, writing into the browser |
+
+A round that finds nothing to do by the file index records nothing. `scan` of a Chromium browser counts its extensions as
+left out. `update_check` reports a missing program file as `program_missing`; `update_restart` is the first start of the new
+version. The computer keeps at most 200 waiting steps beside the 50 events; the server takes 1000 a day per computer and
+3000 per account, in their own table (`diag_steps`), so errors are never crowded out; kept 14 days.
+
+Admin, Diagnostics filters by person, level, computer and step, lists every account's level and shows the newest syncs
+step by step. `foxsync admin diagnostics [--computer x] [--since 1h] [--step s] [--json]` prints the same grouped, at
+most 30 lines.
+
 ## What is sent
 
 One event, and only these fields (`agent/internal/diag/types.go`, `worker/src/diag/fields.ts`):

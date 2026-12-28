@@ -41,6 +41,37 @@ type Updater struct {
 	// Restore: a user asked (foxsync update, the GUI), so a missing window-less program is put back. The background sync
 	// leaves it false.
 	Restore bool
+
+	// Observe is told how each step of an update ended: "check", "download" or "place" (nil: nobody). For the
+	// detailed diagnostics.
+	Observe func(step string, took time.Duration, bytes int64, err error)
+}
+
+// ErrProgramMissing: a program file of the install is not there (an antivirus program, say).
+var ErrProgramMissing = errors.New("a foxsync program file is missing")
+
+func (u *Updater) observe(step string, start time.Time, bytes int64, err error) {
+	if u.Observe != nil {
+		u.Observe(step, time.Since(start), bytes, err)
+	}
+}
+
+// missingProgram reports whether the program, or on Windows its window-less partner, is not there.
+func (u *Updater) missingProgram() bool {
+	exe, err := u.exe()
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	files := []string{exe}
+	if companionOf(u.fileName()) != "" {
+		files = append(files, filepath.Join(filepath.Dir(exe), platform.GUIName))
+	}
+	for _, f := range files {
+		if _, err := os.Stat(f); errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
 }
 
 // floor is the floor in force: the remembered one (u.Floor) and the one compiled into this build, whichever is higher.
@@ -111,6 +142,17 @@ func (u *Updater) getH(ctx context.Context, path string, max int64) ([]byte, htt
 // Fetch downloads the manifest and its signature and verifies it. A placeholder key, a missing or
 // wrong signature and a malformed manifest are all errors: nothing unsigned is ever trusted.
 func (u *Updater) Fetch(ctx context.Context) (*Manifest, error) {
+	start := time.Now()
+	m, err := u.fetch(ctx)
+	seen := err
+	if seen == nil && u.Observe != nil && u.missingProgram() {
+		seen = ErrProgramMissing
+	}
+	u.observe("check", start, 0, seen)
+	return m, err
+}
+
+func (u *Updater) fetch(ctx context.Context) (*Manifest, error) {
 	pub, err := u.key()
 	if err != nil {
 		return nil, err
@@ -324,14 +366,19 @@ func (u *Updater) place(ctx context.Context, m *Manifest, exe string, res *Resul
 	dir := filepath.Dir(exe)
 	// Everything is downloaded and verified (size, sha256, magic) before anything on disk is touched, so a failed
 	// or interrupted download changes nothing.
+	downloading := time.Now()
 	tmpName, err := u.fetchFile(ctx, m, name, dir)
 	if err != nil {
+		u.observe("download", downloading, 0, err)
 		return err
 	}
 	defer func() { _ = os.Remove(tmpName) }() // no-op after a successful rename
 	if cname == "" {
+		u.observe("download", downloading, m.Files[name].Size, nil)
+		placing := time.Now()
 		// u.raiseFloor runs before the new binary is in place: a crash in between must not lose the floor
 		prev, err := swapIn(tmpName, exe, func() { u.raiseFloor(m.MinVersion) })
+		u.observe("place", placing, 0, err)
 		if err != nil {
 			return err
 		}
@@ -344,9 +391,19 @@ func (u *Updater) place(ctx context.Context, m *Manifest, exe string, res *Resul
 	// from signed releases, and the next update run sees foxsync.exe still old and repeats the whole update.
 	ctmp, err := u.fetchFile(ctx, m, cname, dir)
 	if err != nil {
+		u.observe("download", downloading, 0, err)
 		return err
 	}
 	defer func() { _ = os.Remove(ctmp) }()
+	u.observe("download", downloading, m.Files[name].Size+m.Files[cname].Size, nil)
+	placing := time.Now()
+	err = u.placePair(m, exe, dir, tmpName, ctmp, res)
+	u.observe("place", placing, 0, err)
+	return err
+}
+
+// placePair puts the two Windows programs in place.
+func (u *Updater) placePair(m *Manifest, exe, dir, tmpName, ctmp string, res *Result) error {
 	cexe := filepath.Join(dir, platform.GUIName)
 	writePairMarker(dir, "updating") // a crash from here on leaves a marker that makes the next run repair the pair
 	cprev, err := swapIn(ctmp, cexe, func() { u.raiseFloor(m.MinVersion) })
