@@ -39,7 +39,10 @@ export function ComputerProblems({ d, now }: { d: Pick<DeviceInfo, "health" | "l
 
 /** The health check of this computer (local app), asked again every 15 s. */
 export function useHealth(on: boolean) {
-  const h = useAsync(async () => (on ? local().health() : null), [on]);
+  const h = useAsync(async () => {
+    const r = on ? await local().health() : null;
+    return r && Array.isArray(r.problems) ? r : null; // anything else says nothing: no line, and no broken page
+  }, [on]);
   useEffect(() => {
     if (!on) return;
     const t = setInterval(() => document.visibilityState === "visible" && h.reload(), 15_000);
