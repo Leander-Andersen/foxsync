@@ -31,9 +31,12 @@ Nothing is written, and the page and `foxsync extensions` list the item with its
 
 - the browser has a second profile that does not sync the same synced profile (the file reaches all of them);
 - the browser is Opera or Opera GX;
-- it is a theme;
+- it is a theme, unless the rule below allows it;
 - it is from Edge's store and the browser is not Edge;
 - the switch is off.
+
+**Themes** install themselves only in Chromium and Brave, only into a profile with no theme or colour of its own, and
+only once per linked profile: a different theme chosen later elsewhere is listed, not installed.
 
 A second profile added later: nothing new is written, the files stay, the page says that the browser gives them to all
 its profiles.
@@ -58,4 +61,7 @@ Chromium 156, Chrome 159, Edge 159, Brave 1.101, Vivaldi 8.3, Opera and Opera GX
 - A theme that arrives this way becomes the one in use and the browser then treats the earlier one as removed
   (Chromium, with a window). So themes are listed only.
 - Edge installs an id of its own store when the file names Edge's address.
+- Going back to the default with the real button (Chromium, Brave): the theme is switched off, at the next start
+  removed and remembered as removed; it does not return while the file stays. Not measured in Edge (the button was
+  not found), Chrome (installs nothing) or Vivaldi (its own themes): list only there.
 - The removal by the person was made with a real window and the browser's own dialog.

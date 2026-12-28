@@ -126,8 +126,25 @@ func TestStoreWhenNothingIsWritten(t *testing.T) {
 			t.Fatalf("%s: %+v", label, st.Items)
 		}
 	}
-	e, m := storeComputer(t, "chromium")
-	check("theme", e, m, share(e, m, "theme", theme), theme)
+	e, m := storeComputer(t, "edge")
+	check("theme elsewhere", e, m, share(e, m, "theme", theme), theme)
+	for label, prefs := range map[string]string{"own theme": `{"extensions":{"theme":{"id":"dddddddddddddddddddddddddddddddd"}}}`,
+		"own colour": `{"browser":{"theme":{"user_color2":-123}}}`} {
+		e, m = storeComputer(t, "chromium")
+		writeFile(t, filepath.Join(m.Path, "Preferences"), prefs)
+		check(label, e, m, share(e, m, "theme", theme), theme)
+	}
+	// no theme of its own: installed; a different one later is only listed
+	e, m = storeComputer(t, "brave")
+	writeFile(t, filepath.Join(m.Path, "Preferences"), `{"extensions":{"theme":{"id":""}},"browser":{"theme":{"follows_system_colors":false}}}`)
+	share(e, m, "theme", theme)
+	if _, err := os.Stat(storeFile(m.Path, theme)); err != nil {
+		t.Fatal("no theme file for a profile without a theme")
+	}
+	share(e, m, "theme", extB)
+	if _, err := os.Stat(storeFile(m.Path, extB)); err == nil {
+		t.Fatal("a second theme was set up")
+	}
 	e, m = storeComputer(t, "opera")
 	check("opera", e, m, share(e, m, "extension", extA), extA)
 	e, m = storeComputer(t, "chromium")

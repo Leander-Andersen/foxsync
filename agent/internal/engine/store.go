@@ -157,12 +157,17 @@ func (e *Engine) storeProfiles(m state.Mapping) (n int, allSame bool) {
 }
 
 // storeBlocked is the one sentence on why nothing of a kind is set up to install by itself here ("" = it may be).
-func (e *Engine) storeBlocked(m state.Mapping, kind string, rec state.StoreRecord) string {
+func (e *Engine) storeBlocked(m state.Mapping, id, kind string, rec state.StoreRecord, here snapshot.StoreState) string {
 	switch {
 	case m.Family == discover.Opera || m.Family == discover.OperaGX:
 		return discover.BrowserTitle(m.Family) + " does not install extensions this way."
-	case kind == snapshot.StoreTheme:
-		return "A theme is not installed by itself, it would replace the one in use here."
+	case kind == snapshot.StoreTheme && m.Family != discover.Chromium && m.Family != discover.Brave:
+		// measured: in these two, going back to the default or picking another theme keeps the synced one away
+		return "A theme installs itself in Chromium and Brave only."
+	case kind == snapshot.StoreTheme && here.OwnTheme:
+		return "A theme is not installed over the one, or the colour, chosen here."
+	case kind == snapshot.StoreTheme && rec.Theme != "" && rec.Theme != id:
+		return "A theme was set up here once already; a later one is not installed by itself."
 	case kind == snapshot.StoreEdge && m.Family != discover.Edge:
 		return "An extension from Edge's own store installs itself in Edge only."
 	case rec.Off:
@@ -205,7 +210,7 @@ func (e *Engine) InstallStoreItems(m state.Mapping) error {
 	}
 	changed := false
 	for id, kind := range rec.Shared {
-		if _, there := here.Installed[id]; there || here.Removed[id] || !snapshot.ValidStoreID(id) || e.storeBlocked(m, kind, rec) != "" {
+		if _, there := here.Installed[id]; there || here.Removed[id] || !snapshot.ValidStoreID(id) || e.storeBlocked(m, id, kind, rec, here) != "" {
 			continue
 		}
 		path := storeFile(m.Path, id)
@@ -232,6 +237,9 @@ func (e *Engine) InstallStoreItems(m state.Mapping) error {
 			rec.Received = map[string]int64{}
 		}
 		rec.Received[id], changed = time.Now().Unix(), true
+		if kind == snapshot.StoreTheme {
+			rec.Theme = id
+		}
 	}
 	if !changed {
 		return nil
@@ -276,7 +284,7 @@ func (e *Engine) StoreStatusOf(m state.Mapping) *StoreStatus {
 		case ferr == nil:
 			it.State = StoreWaiting
 		default:
-			it.Why = e.storeBlocked(m, it.Kind, rec)
+			it.Why = e.storeBlocked(m, id, it.Kind, rec, here)
 		}
 		out.Items = append(out.Items, it)
 	}

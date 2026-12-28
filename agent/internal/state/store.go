@@ -16,6 +16,7 @@ type StoreRecord struct {
 	Seen     map[string]string `json:"seen,omitempty"`     // what was installed here when this computer was last in step
 	Received map[string]int64  `json:"received,omitempty"` // ids foxsync wrote a file for: when (Unix seconds)
 	Off      bool              `json:"off,omitempty"`      // the person wants the list only
+	Theme    string            `json:"theme,omitempty"`    // the one theme foxsync ever set up here
 }
 
 func (s *State) storePath(key string) string {
