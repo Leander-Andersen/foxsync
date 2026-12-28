@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"foxsync/internal/diag"
@@ -71,12 +72,16 @@ func (e *Engine) diagDone(ctx context.Context, step diag.Step, m state.Mapping, 
 		return
 	}
 	o := diag.Obs{Step: step, Browser: diag.ParseBrowser(m.Family), Duration: time.Since(start)}
-	unreadable := 0
+	unreadable, unsent := 0, 0
 	for _, r := range res {
 		o.Files += r.Files
 		o.Bytes += r.Bytes
 		for _, s := range r.Skipped {
-			if !slices.Contains(r.SkippedBefore, s) {
+			switch {
+			case slices.Contains(r.SkippedBefore, s):
+			case strings.HasPrefix(s, notSentPrefix):
+				unsent++
+			case !isContainerNotice(s):
 				unreadable++
 			}
 		}
@@ -89,6 +94,11 @@ func (e *Engine) diagDone(ctx context.Context, step diag.Step, m state.Mapping, 
 	if unreadable > 0 {
 		u := o
 		u.Code, u.Count = diag.CodeFileUnreadable, unreadable
+		record(u)
+	}
+	if unsent > 0 { // a first upload that left something out says so
+		u := o
+		u.Code, u.Count = diag.CodeBrowserRunning, unsent
 		record(u)
 	}
 	switch {

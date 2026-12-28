@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"time"
@@ -24,7 +25,14 @@ import (
 // known one, else the first known directory that has a Local State (the browser was started once).
 func (e *Engine) ChromiumRoot(browser, override string) (string, error) {
 	if !discover.IsChromium(browser) {
-		return "", errors.New("the browser must be one of chromium, chrome, brave, vivaldi, edge")
+		return "", errors.New("the browser must be one of chromium, chrome, brave, vivaldi, edge, opera, operagx")
+	}
+	// making a profile rewrites Local State, which on Windows holds the browser's key: link an existing one instead
+	if runtime.GOOS == "windows" {
+		return "", fmt.Errorf("foxsync cannot make a new %s profile on Windows; make it in %s, then sync it", discover.BrowserTitle(browser), discover.BrowserTitle(browser))
+	}
+	if discover.SingleProfile(browser) {
+		return "", fmt.Errorf("foxsync cannot make a new %s profile; open %s once and sync the profile it has", discover.BrowserTitle(browser), discover.BrowserTitle(browser))
 	}
 	var known []string
 	for _, r := range discover.ChromiumRoots(e.St.Env.Home, e.Cfg.ExtraRoots) {
@@ -157,7 +165,7 @@ func (e *Engine) newChromiumProfileDir(root, name string) (string, error) {
 func (e *Engine) ChromiumRoots(browser string) []string {
 	var out []string
 	for _, r := range discover.ChromiumRoots(e.St.Env.Home, e.Cfg.ExtraRoots) {
-		if r.Family != browser {
+		if r.Family != browser || discover.SingleProfile(browser) || runtime.GOOS == "windows" {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(r.Path, "Local State")); err == nil {

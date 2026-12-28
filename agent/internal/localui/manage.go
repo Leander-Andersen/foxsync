@@ -19,6 +19,9 @@ import (
 // jobs. Paths from the page are only ever matched against profiles that foxsync's own discovery lists.
 func (s *Server) manageRoutes(mux *http.ServeMux) {
 	// the roots a new profile can go to, per browser
+	s.get(mux, "/local-api/unreadable-browsers", func(_ context.Context, e *engine.Engine, _ *http.Request) (any, error) {
+		return append([]discover.Unreadable{}, discover.UnreadableBrowsers(e.St.Env.Home, e.Cfg.ExtraRoots)...), nil
+	})
 	s.get(mux, "/local-api/profile-roots", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		out := map[string]any{"firefox": nz(e.ProfileRoots(discover.Firefox)), "waterfox": nz(e.ProfileRoots(discover.Waterfox))}
 		for _, b := range discover.ChromiumBrowsers {

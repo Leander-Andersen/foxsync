@@ -29,6 +29,15 @@ variants. Layers are `common` plus one native layer per browser (`chromium`, `ch
   Firefox manifest over a Chromium head. The web app lists every profile. (A build made without a version, such as a plain
   `make build`, counts as unknown; the e2e scenario builds its agent with `-X main.version=0.11.0-e2e`.)
 
+Opera and Opera GX (ids `opera`, `operagx`, own layers; no migration, 0018 removed the lists from the database). Linux data
+folders `.config/opera` and `.config/opera-gx` (Flatpak `com.opera.Opera`, `com.opera.opera-gx`; Snap), an ordinary
+Chromium layout with `Default`. Snaps keep their data under `~/snap/<name>/current/.config` (Brave's also: `common`,
+Chromium's: `common/chromium`). Opera's "Other bookmarks" is `custom_root.userRoot` and syncs as the others' "other";
+speed dials, unsorted bookmarks, pinboards and trash stay on their computer, written back as found, and count in the
+checksum. foxsync makes no further Opera profiles. A browser that is installed but yields no profile is named in
+`foxsync profiles` and on the page. An older server refuses the new layers; the agent says so and leaves them out of
+its report. Seen on Linux: Opera 142; Opera GX's layout only; Snaps from the packages, not run.
+
 ### 53.2 Discovery and "browser running"
 
 - User-data directories (relative to home): Chromium `.config/chromium`, `.var/app/org.chromium.Chromium/config/chromium`,
@@ -117,6 +126,12 @@ Data`, which differs per computer), annotations, clusters. When restoring, a His
 database's version is not applied (an older browser would discard it), with a warning. It is in the native layer (per browser), because
 the schema follows the browser's version.
 
+A first upload made while the browser is open therefore has no History. It is never silent: the problem list (CLI push and
+status, the page, the daemon log, diagnostics code `browser_running`) says `not sent yet: History` until it has gone.
+Such a profile syncs its shared part as usual while the browser runs, and the own part joins afterwards. A native layer
+that holds only History merges without a base (a union loses nothing), for the case that another computer sent its
+history first. Linking says what does not travel yet: extensions, passwords, sign-ins and open tabs.
+
 ### 53.6 Secure Preferences and the MACs
 
 Chromium protects some settings against changes made by other programs: a MAC per setting, kept under `protection.macs` of the
@@ -144,12 +159,19 @@ product decision: install through the browser's External Extensions mechanism (a
 URL, installed by the browser itself at its next start) instead of copying files. Extension settings and data live in LevelDB
 directories (`Local Extension Settings`) that cannot be copied consistently while the browser runs; also not synced yet.
 
-### 53.8 Windows (TODO, in flight on another branch)
+### 53.8 Windows (built, switched OFF)
 
-User-data directories: `%LOCALAPPDATA%\Chromium\User Data`, `Google\Chrome\User Data`, `BraveSoftware\Brave-Browser\User Data`,
-`Vivaldi\User Data`, `Microsoft\Edge\User Data`. Running: `lockfile` held open in the user-data directory (and the process list). On Windows the
-MACs are enforced, which is why 53.6 excludes every tracked setting by rule. `discover/chromium.go` keeps the Linux specifics in `ChromiumRoots` and
-`ChromiumInUse`; a Windows build needs its own versions of both behind the platform helpers.
+`discover.ChromiumOnWindows` is the one switch and it is false: it stays so until the files built with it on have passed
+Microsoft Defender on a real computer (an unsigned program opening Chrome's folders looks like a password stealer). Off,
+foxsync on Windows lists, watches, links and launches nothing of the family; a browser whose data folder exists is named
+as not synced yet. Nothing is done to hide from antivirus, and nothing may be.
+
+With it on: user-data folders `%LOCALAPPDATA%\Chromium|Google\Chrome|BraveSoftware\Brave-Browser|Vivaldi|Microsoft\Edge` +
+`User Data`, and `%APPDATA%\Opera Software\Opera Stable` / `Opera GX Stable`. Opened are only `Bookmarks`, `Preferences`,
+`History`, `Custom Dictionary.txt`, `Local State` (read, for the profile list) and `lockfile` (the running check: the
+browser holds it shared for reading only, so it cannot be opened for writing). foxsync makes no new profiles there,
+because that rewrites `Local State`, which holds the browser's key. A locked History waits for the browser to close,
+as on Linux. The tracked settings (53.6) are enforced by Windows builds and are never synced. Not run on Windows.
 
 ### 53.9 Not backwards compatible / tested
 

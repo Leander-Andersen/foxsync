@@ -1,6 +1,6 @@
 import { useQueueFinished } from "../queue";
 import { useState } from "preact/hooks";
-import { bytes, familyName, plural } from "../format";
+import { bytes, CHROMIUM_NOT_YET, familyName, isChromiumBrowser, plural } from "../format";
 import { go, local, refresh, toast, useAsync, useOverview } from "../store";
 import type { JobState, LocalProfile, ProfileInfo, TrashEntry } from "../types";
 import { FAMILIES } from "../types";
@@ -10,6 +10,7 @@ import { DeleteLocalDialog, NewProfileDialog, UnlinkDialog } from "./Manage";
 export function LocalProfiles() {
   const qdone = useQueueFinished();
   const lp = useAsync(() => local().localProfiles(), [qdone]);
+  const unreadable = useAsync(() => local().unreadableBrowsers(), [qdone]);
   const [linking, setLinking] = useState<LocalProfile | null>(null);
   const [unlinking, setUnlinking] = useState<LocalProfile | null>(null);
   const [deleting, setDeleting] = useState<LocalProfile | null>(null);
@@ -20,15 +21,20 @@ export function LocalProfiles() {
   const roots = [...new Set(ps.map((p) => p.family + "\0" + p.root))];
   return (
     <>
-      <PageHead title="This computer" sub="Browser profiles found here (Firefox, Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge), and which are synced.">
+      <PageHead title="This computer" sub="Browser profiles found here (Firefox, Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge, Opera, Opera GX), and which are synced.">
         <button class="btn primary" data-testid="new-profile" onClick={() => setCreating(true)}>
           New empty profile…
         </button>
         <RefreshBar onRefresh={lp.reload} loading={lp.loading} updatedAt={lp.updatedAt} label="Rescan" />
       </PageHead>
+      {(unreadable.data ?? []).map((u) => (
+        <Banner key={u.browser + u.why} level="warn" title={`${familyName(u.browser)} is not listed`}>
+          {u.why[0]!.toUpperCase() + u.why.slice(1)}.
+        </Banner>
+      ))}
       {ps.length === 0 ? (
         <Empty title="No browser profiles found">
-          <p>foxsync looked in the usual places for Firefox (including Flatpak and Snap), Waterfox, Chromium, Chrome, Brave, Vivaldi and Edge. Start the browser once so it creates a profile, then rescan.</p>
+          <p>foxsync looked in the usual places for Firefox (including Flatpak and Snap), Waterfox, Chromium, Chrome, Brave, Vivaldi, Edge, Opera and Opera GX. Start the browser once so it creates a profile, then rescan.</p>
         </Empty>
       ) : (
         roots.map((k) => {
@@ -469,8 +475,10 @@ function LinkDialog({ p, onClose }: { p: LocalProfile; onClose: () => void }) {
         {p.in_use && (
           <Banner level="warn" title="This profile is open right now">
             Syncing does not change it. The first upload reads a safe copy of the files, but changes made while it is open appear in a later upload.
+            {isChromiumBrowser(p.family) && ` History is sent only after ${familyName(p.family)} is closed.`}
           </Banner>
         )}
+        {isChromiumBrowser(p.family) && <p class="small muted" data-testid="chromium-not-yet">{CHROMIUM_NOT_YET}</p>}
         {empty && (
           <p data-testid="empty-link-note">
             This empty {familyName(p.family)} profile will be filled with the shared part of <strong>{existing.find((x) => x.id === to)?.name ?? "the synced profile"}</strong> (bookmarks, settings, compatible add-ons). History and layout stay per browser.

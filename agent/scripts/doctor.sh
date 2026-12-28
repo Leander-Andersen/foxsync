@@ -173,7 +173,7 @@ fi
 # ---- 4. browsers -------------------------------------------------------------------------------------------------
 head1 "4. installed browsers"
 NB=0
-for b in firefox firefox-esr waterfox waterfox-g chromium chromium-browser google-chrome google-chrome-stable brave-browser vivaldi vivaldi-stable microsoft-edge microsoft-edge-stable; do
+for b in firefox firefox-esr waterfox waterfox-g chromium chromium-browser google-chrome google-chrome-stable brave-browser vivaldi vivaldi-stable microsoft-edge microsoft-edge-stable opera opera-gx; do
   bp=$(command -v "$b" 2>/dev/null) || continue
   breal=$(readlink -f "$bp" 2>/dev/null || echo "$bp")
   case " $SEENB " in *" $breal "*) continue ;; esac
@@ -187,7 +187,7 @@ for b in firefox firefox-esr waterfox waterfox-g chromium chromium-browser googl
   emit "  $b: $(printf '%s' "$bp" | scrub)  ->  ${bv:-version unknown}"
 done
 # Flatpak apps are looked for in their folders: `flatpak list` creates cache folders in your home as a side effect
-for id in org.mozilla.firefox net.waterfox.waterfox org.chromium.Chromium com.google.Chrome com.brave.Browser com.vivaldi.Vivaldi com.microsoft.Edge; do
+for id in org.mozilla.firefox net.waterfox.waterfox org.chromium.Chromium com.google.Chrome com.brave.Browser com.vivaldi.Vivaldi com.microsoft.Edge com.opera.Opera com.opera.opera-gx; do
   for base in /var/lib/flatpak/app "${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/app"; do
     if [ -d "$base/$id" ]; then NB=$((NB + 1)); emit "  flatpak: $id"; fi
   done

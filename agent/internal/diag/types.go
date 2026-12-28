@@ -85,6 +85,8 @@ const (
 	BrowserBrave
 	BrowserVivaldi
 	BrowserEdge
+	BrowserOpera
+	BrowserOperaGX
 )
 
 const (
@@ -104,7 +106,7 @@ var (
 	stepNames    = []string{"start", "key", "sync", "push", "pull", "apply", "first_transfer", "merge", "login", "update_check", "update_install"}
 	codeNames    = []string{"other", "crashed", "offline", "timeout", "server_error", "refused", "login_refused", "account_disabled", "too_old", "quota", "disk_full", "no_permission", "blocked", "program_missing", "program_changed", "file_missing", "file_unreadable", "db_locked", "db_damaged", "browser_running", "changed_meanwhile", "key_missing", "bad_download", "conflict", "slow"}
 	kindNames    = []string{"", "pref", "bookmark", "look", "extension", "extension-data", "keyed-json", "file", "database"}
-	browserNames = []string{"none", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge"}
+	browserNames = []string{"none", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx"}
 	osNames      = []string{"other", "linux", "windows"}
 	archNames    = []string{"other", "amd64", "arm64", "arm"}
 )

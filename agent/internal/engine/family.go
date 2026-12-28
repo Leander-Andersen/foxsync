@@ -96,7 +96,7 @@ func familyName(f string) string {
 
 func familyList(f string) string {
 	if f == discover.FamilyChromium {
-		return "Chromium, Chrome, Brave, Vivaldi, Edge"
+		return "Chromium, Chrome, Brave, Vivaldi, Edge, Opera, Opera GX"
 	}
 	return "Firefox, Waterfox"
 }
