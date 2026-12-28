@@ -237,6 +237,8 @@ func post[T any](s *Server, mux *http.ServeMux, pattern, kind string, fn func(ct
 func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /local-api/status", s.status)
 	mux.HandleFunc("GET /local-api/update", s.updateInfo)
+	mux.HandleFunc("GET /local-api/health", s.healthView)
+	mux.HandleFunc("POST /local-api/repair", s.repair)
 	mux.HandleFunc("GET /local-api/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		j, ok := s.jobs.get(r.PathValue("id"))
 		if !ok {
