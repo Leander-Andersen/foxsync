@@ -21,6 +21,14 @@
   --info-bg: #e0ebf7;
   --ff: #c2540a;
   --wf: #1d6fb8;
+  /* one dot colour per browser, near its own brand and apart from the others; the name stands beside it */
+  --c-chromium: #64748b;
+  --c-chrome: #1e8e3e;
+  --c-brave: #7c3aed;
+  --c-vivaldi: #8b1e3f;
+  --c-edge: #0d8b8b;
+  --c-opera: #e11d2e;
+  --c-operagx: #d63aa0;
   --focus: #1f5fa8;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.06);
   --radius: 8px;
@@ -66,6 +74,13 @@
     --info-bg: #14283f;
     --ff: #f5995a;
     --wf: #6fb0ec;
+    --c-chromium: #aab8d0;
+    --c-chrome: #5fd07f;
+    --c-brave: #b79cf5;
+    --c-vivaldi: #c2607c;
+    --c-edge: #3fd0c9;
+    --c-opera: #ff6b6b;
+    --c-operagx: #ff86d0;
     --focus: #86b9f2;
     --shadow: none;
   }
@@ -241,10 +256,18 @@ table.t tr.why ul { margin: 0; }
 .chip::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--muted)); }
 .chip.firefox { --c: var(--ff); }
 .chip.waterfox { --c: var(--wf); }
+.chip.chromium { --c: var(--c-chromium); }
+.chip.chrome { --c: var(--c-chrome); }
+.chip.brave { --c: var(--c-brave); }
+.chip.vivaldi { --c: var(--c-vivaldi); }
+.chip.edge { --c: var(--c-edge); }
+.chip.opera { --c: var(--c-opera); }
+.chip.operagx { --c: var(--c-operagx); }
 .chip.common { --c: var(--muted); }
 .chip.absent { color: var(--muted); }
 .chip.absent::before { background: transparent; border: 1.5px solid var(--border-strong); }
 .nm { font-weight: 500; }
+.nodelete { max-width: 52ch; }
 .okmark { display: inline-flex; align-items: center; gap: var(--s1); color: var(--ok); font-size: var(--fs-sm); }
 .okmark svg { width: 14px; height: 14px; }
 .dotline { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); align-items: center; }

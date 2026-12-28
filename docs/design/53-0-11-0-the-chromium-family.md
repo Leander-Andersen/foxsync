@@ -173,7 +173,17 @@ browser holds it shared for reading only, so it cannot be opened for writing). f
 because that rewrites `Local State`, which holds the browser's key. A locked History waits for the browser to close,
 as on Linux. The tracked settings (53.6) are enforced by Windows builds and are never synced. Not run on Windows.
 
-### 53.9 Not backwards compatible / tested
+### 53.9 Deleting a profile, and restoring it
+
+The browser must be closed. The folder goes to foxsync's trash and `Local State` loses its entry (`profile.info_cache`,
+`last_active_profiles`, `last_used`, `profiles_order`), written atomically after a timestamped copy. A `Local State` of
+a form foxsync does not know is left alone and nothing is deleted. Not deletable: `Default`, the only profile, and
+Opera and Opera GX (one profile of their own); the page shows why instead of a button. The trash note keeps the entry
+for a restore and says which step was going on, so a cut-off delete or restore is finished or undone the next time
+foxsync looks, with the browser closed (`engine/chromium_delete.go`). Tried with Chromium 156, Chrome 159, Brave 1.101
+on Linux: the browser starts on the other profile and does not make the deleted one again; after a restore both open.
+
+### 53.10 Not backwards compatible / tested
 
 - 0.10.x agents refuse Chromium layers (version 3) and know nothing of the new list or `profiles.family`; the Worker (with migration 0018) must be
   deployed first. The policy version is 2: an older agent keeps working on it.

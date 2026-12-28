@@ -25,7 +25,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | containers and their numbers | `merge/{keyed,containers,containerids}.go`, `engine/containers.go`, `snapshot/containernum.go` | 68 |
 | bookmarks | `internal/places`, `merge/bookmarks.go` | 37, 59, 64 |
 | conflicts, deciding and remembering | `merge/`, `snapshot/owned.go`, `engine/{conflictrules,folded,merger,uiapi}.go`, `ui/src/views/Conflicts.tsx` | 46, 50, 55-58, 73, 78 |
-| finding browsers and profiles, Profile Groups | `internal/discover`, `engine/manage.go` | 13, 23, 27 |
+| finding browsers and profiles, Profile Groups | `internal/discover`, `engine/manage.go`, `engine/chromium_delete.go` | 13, 23, 27 |
 | speed: transfers, cores, cache | `api/bundle.go`, `engine/{transfer,pack,heads}.go`, `snapshot/cores.go`, `worker/src/bundle.ts` | 79 |
 | first sync of a computer or profile | `engine/{firsttransfer,setup,enroll}.go` | 37, 44 |
 | keys, encryption, sign-in | `internal/crypt`, `engine/{keyring,keytrust,manifestauth}.go`, `worker/src/{keys,auth,enroll}.ts` | 5, 31 |

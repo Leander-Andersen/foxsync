@@ -114,3 +114,4 @@ free number, its own file and a line here.
 - 105: [Setting up and looking after your computers](design/105-setup-and-computers.md)
 - 106: [Health: what a computer says about its own state](design/106-health.md)
 - 107: [A release for Linux only](design/107-linux-only-releases.md)
+- 108: [Chromium family: what syncs](design/108-chromium-what-syncs.md)

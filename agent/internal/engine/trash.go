@@ -28,6 +28,8 @@ type trashMeta struct {
 	// LogicalID / LogicalName: the synced profile this folder was linked to when it was trashed (restore links it again).
 	LogicalID   string `json:"logical_id,omitempty"`
 	LogicalName string `json:"logical_name,omitempty"`
+	// Chromium-family profiles only (chromium_delete.go)
+	Chromium *chromiumTrash `json:"chromium,omitempty"`
 }
 
 const trashMetaSuffix = ".foxsync.json"
@@ -35,6 +37,15 @@ const trashMetaSuffix = ".foxsync.json"
 func writeTrashMeta(dest string, m trashMeta) error {
 	b, _ := json.Marshal(m)
 	return fsutil.WriteFileAtomic(dest+trashMetaSuffix, b, 0o600)
+}
+
+func readTrashMeta(dest string) (trashMeta, error) {
+	var m trashMeta
+	b, err := os.ReadFile(dest + trashMetaSuffix)
+	if err == nil {
+		err = json.Unmarshal(b, &m)
+	}
+	return m, err
 }
 
 type TrashEntry struct {
@@ -69,6 +80,7 @@ func dirSize(dir string) int64 {
 
 // ListTrash lists the profile folders in foxsync's trash, newest first.
 func (e *Engine) ListTrash() ([]TrashEntry, error) {
+	e.FinishChromiumDeletes()
 	ents, err := os.ReadDir(e.St.TrashDir())
 	if errors.Is(err, os.ErrNotExist) {
 		return []TrashEntry{}, nil
@@ -98,7 +110,7 @@ func (e *Engine) ListTrash() ([]TrashEntry, error) {
 				t.LogicalID, t.Synced = m.LogicalID, m.LogicalName
 			}
 		}
-		if t.Family != discover.Firefox && t.Family != discover.Waterfox {
+		if t.Family != discover.Firefox && t.Family != discover.Waterfox && !discover.IsChromium(t.Family) {
 			continue
 		}
 		t.Size = dirSize(t.Path)
@@ -154,6 +166,9 @@ func (e *Engine) RestoreTrash(ctx context.Context, sel string) (*RestoreTrashRes
 	t, err := e.selectTrash(sel)
 	if err != nil {
 		return nil, err
+	}
+	if discover.IsChromium(t.Family) {
+		return e.restoreChromium(ctx, t)
 	}
 	root := t.Root
 	if root != "" {
