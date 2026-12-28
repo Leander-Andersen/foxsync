@@ -214,6 +214,7 @@ func (s *Staged) stageChromePrefs(abs string, pol *policy.Policy) error {
 	tracked := chromium.TrackedNames(doc)
 	for name, txt := range chromium.Flatten(doc) {
 		if chromium.Tracked(tracked, name) {
+			s.LeftPrefs++
 			continue
 		}
 		switch pol.ClassifyChromiumPref(name) {
@@ -221,6 +222,8 @@ func (s *Staged) stageChromePrefs(abs string, pol *policy.Policy) error {
 			s.Prefs[policy.Common][name] = txt
 		case policy.Native:
 			s.Prefs[policy.Native][name] = txt
+		default:
+			s.LeftPrefs++
 		}
 	}
 	return nil

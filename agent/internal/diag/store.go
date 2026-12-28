@@ -24,6 +24,7 @@ import (
 const (
 	maxQueue = 50
 	maxSent  = 50
+	maxSteps = 200
 )
 
 // Answers of a person. Empty: not asked or not answered; nothing is collected then.
@@ -42,9 +43,13 @@ type cache struct {
 	Account   string `json:"account"`   // an opaque tag of the account
 	Answered  int64  `json:"answered"`  // the server's mark of the answer: another one is another answer
 	Since     int64  `json:"since"`     // unix ms at which this computer learned of that answer
-	Checked   int64  `json:"checked"`   // unix ms of the last answer of the server
-	NextSend  int64  `json:"next_send"`
-	Fails     int    `json:"fails"`
+	Levels    bool   `json:"levels"`    // the server knows the detailed level
+	// DetailUntil: the detailed level holds until then (unix ms). DetailAsked: an administrator asked for it.
+	DetailUntil int64 `json:"detail_until,omitempty"`
+	DetailAsked int64 `json:"detail_asked,omitempty"`
+	Checked     int64 `json:"checked"` // unix ms of the last answer of the server
+	NextSend    int64 `json:"next_send"`
+	Fails       int   `json:"fails"`
 	// the program files as they were at their last start, to notice one that changed without an update. Per file name:
 	// foxsync.exe and foxsyncw.exe of one version differ.
 	Programs map[string]program `json:"programs,omitempty"`
@@ -61,6 +66,14 @@ type queueFile struct {
 	Account  string  `json:"account"`
 	Answered int64   `json:"answered"`
 	Events   []entry `json:"events"`
+}
+
+// stepsFile is steps.json: the waiting steps of the detailed level, filed like the events.
+type stepsFile struct {
+	Server   string  `json:"server"`
+	Account  string  `json:"account"`
+	Answered int64   `json:"answered"`
+	Steps    []Stage `json:"steps"`
 }
 
 type entry struct {
@@ -279,5 +292,47 @@ func (r *Recorder) Sent() []json.RawMessage { return readJSON[[]json.RawMessage]
 
 // Queued is the number of events waiting to be sent.
 func (r *Recorder) Queued() int { return len(r.queue(r.cache()).Events) }
+
+func (c cache) detailed(now time.Time) bool { return c.active() && now.UnixMilli() < c.DetailUntil }
+
+// Detailed reports whether every step is recorded: a yes, and the account chose the detailed level and it still holds.
+func (r *Recorder) Detailed() bool { return r.cache().detailed(r.now()) }
+
+// steps is what waits of the detailed level, under the yes that holds now.
+func (r *Recorder) steps(c cache) stepsFile {
+	q := readJSON[stepsFile](r.path("steps.json"))
+	if !c.active() || q.Server != r.server || q.Account != c.Account || q.Answered != c.Answered {
+		return stepsFile{Server: r.server, Account: c.Account, Answered: c.Answered}
+	}
+	return q
+}
+
+// Stage queues one step of the detailed level. It does nothing unless Detailed; failures are ignored. Its own queue
+// and limit: it never takes the place of an event.
+func (r *Recorder) Stage(s Stage) {
+	if !r.Detailed() {
+		return
+	}
+	s.Time, s.Version, s.OSVersion = r.now().Unix(), ParseVersion(state.RunningVersion), osVersion()
+	s.OS = OS(index(osNames, runtime.GOOS))
+	s.Arch = Arch(index(archNames, runtime.GOARCH))
+	s.ID = number()
+	s.rounded()
+	unlock, err := r.lock()
+	if err != nil {
+		return
+	}
+	defer unlock()
+	c := r.cache() // again: a no may have arrived meanwhile
+	if !c.detailed(r.now()) {
+		return
+	}
+	q := r.steps(c)
+	q.Steps = append(q.Steps, s)
+	if len(q.Steps) > maxSteps {
+		q.Steps = q.Steps[len(q.Steps)-maxSteps:]
+	}
+	_ = r.write("steps.json", q)
+}
 
 func interval() time.Duration { return testknob.Millis("FOXSYNC_TEST_DIAG_MS", 5*time.Minute) }

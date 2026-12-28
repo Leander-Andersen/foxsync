@@ -77,6 +77,7 @@ func updaterFor(st *state.State, server string) (*release.Updater, error) {
 	}
 	u := &release.Updater{Server: server, Current: version, Exe: exePath, Floor: st.UpdateFloor, RaiseFloor: st.RaiseUpdateFloor}
 	u.Before = func(ctx context.Context) { learnChannel(ctx, st, server) }
+	u.Observe = diagUpdateStep(st)
 	return u, nil
 }
 

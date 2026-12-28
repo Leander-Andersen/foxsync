@@ -143,3 +143,57 @@ func TestDiagConflictCountedOnceAndFirstUploadNotSlow(t *testing.T) {
 		t.Errorf("%d commits, reported %v", commits, got)
 	}
 }
+
+// At the detailed level a sync says what it found and what it sent, also when nothing failed.
+func TestDiagDetailedSteps(t *testing.T) {
+	t.Setenv("FOXSYNC_TEST", "1")
+	ctx := context.Background()
+	w := newCtWorld(t, 1)
+	a := w.d[0]
+	diagYes(t, a.e)
+	p := filepath.Join(a.e.St.Env.DataDir, "diag", "state.json")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := fmt.Sprintf(`{"levels":true,"detail_until":%d,`, time.Now().Add(time.Hour).UnixMilli())
+	if err := os.WriteFile(p, []byte(strings.Replace(string(b), "{", until, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writePrefs(t, a.m, `"browser.startup.homepage", "https://private.example.org/alice"`, `"app.installation.timestamp", "1"`)
+	if _, err := a.e.PushProfile(ctx, a.m); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(a.e.St.Env.DataDir, "diag", "steps.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, word := range []string{"alice", "example.org", "homepage", "prefs.js", filepath.Base(a.m.Path)} {
+		if strings.Contains(strings.ToLower(string(raw)), strings.ToLower(word)) && word != "A" {
+			t.Errorf("a step holds %q: %s", word, raw)
+		}
+	}
+	var q struct{ Steps []diag.Stage }
+	if err := json.Unmarshal(raw, &q); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]diag.Stage{}
+	for i, s := range q.Steps {
+		name, _ := s.Step.MarshalText()
+		seen[string(name)] = s
+		if s.Run != q.Steps[0].Run || s.Seq != uint32(i+1) {
+			t.Errorf("step %d: run %d seq %d", i, s.Run, s.Seq)
+		}
+	}
+	if seen["scan"].Found.Settings == 0 {
+		t.Errorf("scan: %+v", seen["scan"])
+	}
+	up := seen["upload"]
+	if up.Layer == diag.LayerNone {
+		t.Errorf("an upload without its layer: %+v", up)
+	}
+	push, ok := seen["push"]
+	if up.Uploaded == (diag.Counts{}) && up.Result == diag.ResultOK || !ok || push.Requests == 0 || push.Bytes == 0 {
+		t.Errorf("upload %+v, push %+v", up, push)
+	}
+}

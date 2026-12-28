@@ -77,3 +77,11 @@ func Classify(err error) Code {
 	}
 	return CodeOther
 }
+
+// ClassifyUpdate is Classify for a step of an update: the file that is missing there is the program itself.
+func ClassifyUpdate(err error) Code {
+	if c := Classify(err); c != CodeFileMissing {
+		return c
+	}
+	return CodeProgramMissing
+}

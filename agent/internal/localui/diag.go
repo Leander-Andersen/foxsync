@@ -25,9 +25,11 @@ func (s *Server) diagRoutes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("PUT /local-api/diag/choice", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			On *bool `json:"on"`
+			On       *bool `json:"on"`
+			Detailed bool  `json:"detailed"`
+			Decline  bool  `json:"decline"` // no to the administrator's request; the answer stays
 		}
-		if err := readBody(r, &in); err != nil || in.On == nil {
+		if err := readBody(r, &in); err != nil || in.On == nil && !in.Decline {
 			s.fail(w, bad("say on or off"))
 			return
 		}
@@ -38,7 +40,18 @@ func (s *Server) diagRoutes(mux *http.ServeMux) {
 			s.fail(w, err)
 			return
 		}
-		st, err := diag.For(s.St).Choose(ctx, e.API, *in.On)
+		rec := diag.For(s.St)
+		var st diag.Status
+		switch {
+		case in.Decline:
+			st, err = rec.Decline(ctx, e.API)
+		case !*in.On:
+			st, err = rec.SetLevel(ctx, e.API, diag.LevelOff)
+		case in.Detailed:
+			st, err = rec.SetLevel(ctx, e.API, diag.LevelDetailed)
+		default:
+			st, err = rec.SetLevel(ctx, e.API, diag.LevelErrors)
+		}
 		if err != nil {
 			s.fail(w, err)
 			return

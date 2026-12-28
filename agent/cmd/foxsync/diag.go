@@ -11,10 +11,16 @@ import (
 
 	"foxsync/internal/api"
 	"foxsync/internal/diag"
+	"foxsync/internal/release"
 	"foxsync/internal/state"
 )
 
 // The command line of the diagnostics module (DESIGN section 101).
+
+// diagDetailed is what the detailed level adds, in the words of the pages (ui/src/views/Diagnostics.tsx).
+const diagDetailed = `Detailed also records every step of syncing and updating when it goes well: how many bookmarks, history entries,
+settings, add-ons and files were found, left out (and why), uploaded and written, and how long each part took. Still
+numbers only, never names, addresses or text. It goes back to errors only after 7 days.`
 
 const diagWhat = `Sent when something fails or is slow, and when both sides changed the same thing (a conflict), and nothing else:
 the time, the foxsync version, Windows or Linux with its version number and processor type, the browser family,
@@ -44,8 +50,8 @@ func cmdDiagnostics(ctx context.Context, st *state.State, args []string, out io.
 	if len(args) == 1 {
 		verb = args[0]
 	}
-	if len(args) > 1 || (verb != "" && verb != "on" && verb != "off" && verb != "show") {
-		return usageErr("usage: foxsync diagnostics [on|off|show]")
+	if len(args) > 1 || !slices.Contains([]string{"", "on", "off", "errors", "detailed", "show"}, verb) {
+		return usageErr("usage: foxsync diagnostics [off|errors|detailed|show]")
 	}
 	c, err := diagClient(st)
 	if err != nil {
@@ -56,8 +62,13 @@ func cmdDiagnostics(ctx context.Context, st *state.State, args []string, out io.
 	r := diag.For(st)
 	var s diag.Status
 	switch verb {
-	case "on", "off":
-		s, err = r.Choose(ctx, c, verb == "on")
+	case "on", "errors":
+		s, err = r.SetLevel(ctx, c, diag.LevelErrors)
+	case "off", "detailed":
+		s, err = r.SetLevel(ctx, c, verb)
+		if verb == "detailed" && err == nil && s.ServerOn {
+			fmt.Fprintln(out, diagDetailed)
+		}
 	default:
 		s, err = r.Refresh(ctx, c)
 	}
@@ -85,12 +96,19 @@ func cmdDiagnostics(ctx context.Context, st *state.State, args []string, out io.
 		return nil
 	case !s.ServerOn:
 		fmt.Fprintln(out, "Diagnostics are switched off for the whole server by its administrator. Nothing is sent.")
+	case s.Level == diag.LevelDetailed:
+		fmt.Fprintf(out, "Diagnostics: on, Detailed until %s, then errors only again. Back now with: foxsync diagnostics errors\n",
+			time.UnixMilli(s.DetailUntil).Format("2 Jan 15:04"))
 	case s.Choice == diag.Yes:
-		fmt.Fprintln(out, "Diagnostics: on for your account. Turn off with: foxsync diagnostics off")
+		fmt.Fprintln(out, "Diagnostics: on for your account (errors only). Turn off with: foxsync diagnostics off")
 	case s.Choice == diag.No:
 		fmt.Fprintln(out, "Diagnostics: off for your account. Nothing is sent.")
 	default:
 		fmt.Fprintln(out, "Diagnostics: not answered yet, so nothing is sent. Answer with: foxsync diagnostics on (or off)")
+	}
+	if s.Asked > 0 && s.ServerOn && s.Level != diag.LevelDetailed {
+		fmt.Fprintln(out, "Your administrator asks you to turn on Detailed diagnostics.\n"+diagDetailed+
+			"\nYes: foxsync diagnostics detailed. No: foxsync diagnostics errors (or off)")
 	}
 	fmt.Fprintln(out, "What is sent: foxsync diagnostics show")
 	return nil
@@ -159,7 +177,22 @@ func diagUpdated(st *state.State, args []string, err error) error {
 		}) {
 			step = diag.StepUpdateCheck
 		}
-		diag.For(st).Record(diag.Obs{Step: step, Code: diag.Classify(err)})
+		diag.For(st).Record(diag.Obs{Step: step, Code: diag.ClassifyUpdate(err)})
 	}
 	return err
+}
+
+// diagUpdateStep records the steps of an update for the detailed level.
+func diagUpdateStep(st *state.State) func(string, time.Duration, int64, error) {
+	steps := map[string]diag.DetailStep{"check": diag.DetailUpdateCheck, "download": diag.DetailUpdateDownload, "place": diag.DetailUpdatePlace}
+	return func(step string, took time.Duration, bytes int64, err error) {
+		s := diag.Stage{Step: steps[step], DurationMS: diag.Millis(took), Bytes: uint64(max(bytes, 0))}
+		switch {
+		case errors.Is(err, release.ErrProgramMissing):
+			s.Result, s.Code = diag.ResultFailed, diag.CodeProgramMissing
+		case err != nil:
+			s.Result, s.Code = diag.ResultFailed, diag.ClassifyUpdate(err)
+		}
+		diag.For(st).Stage(s)
+	}
 }

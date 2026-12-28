@@ -100,6 +100,9 @@ func (r *Recorder) checkProgram(exe, version string) {
 	file := filepath.Base(exe)
 	if was, seen := r.cache().Programs[file]; seen && was.Version == version && was.Sum != sum {
 		r.Record(Obs{Step: StepStart, Code: CodeProgramChanged})
+	} else if seen && was.Version != version {
+		// the new version runs: the last step of an update
+		r.Stage(Stage{Step: DetailUpdateRestart, Result: ResultOK})
 	}
 	unlock, err := r.lock()
 	if err != nil {

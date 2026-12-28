@@ -21,6 +21,7 @@ type PullResult struct {
 // cache and records it as "pulled". Nothing in the profile directory is touched.
 func (e *Engine) PullProfile(ctx context.Context, m state.Mapping) ([]PullResult, error) {
 	start := time.Now()
+	ctx = e.diagBegin(ctx, m)
 	res, err := e.pullProfile(ctx, m)
 	e.diagDone(ctx, diag.StepPull, m, start, err, nil, false)
 	return res, err
@@ -45,7 +46,17 @@ func (e *Engine) pullProfile(ctx context.Context, m state.Mapping) ([]PullResult
 		}
 		r := PullResult{Layer: l.Name, Head: head}
 		if head != "" {
+			began := time.Now()
 			head, pm, n, err := e.fetchHead(ctx, m.LogicalID, l.Name, head)
+			if run := diag.RunOf(ctx); run != nil && (err != nil || n > 0) {
+				s := diag.Stage{Step: diag.DetailDownload, Layer: diag.ParseLayer(l.Target), DurationMS: diag.Millis(time.Since(began))}
+				if err != nil {
+					s.Result, s.Code = diag.ResultFailed, diagCode(err)
+				} else {
+					s.Found = diagCounts(pm, 0)
+				}
+				run.Step(s)
+			}
 			if err != nil {
 				return out, fmt.Errorf("layer %s: %w", l.Name, err)
 			}

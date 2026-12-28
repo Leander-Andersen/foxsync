@@ -194,7 +194,8 @@ usage: foxsync <command> [flags]
                                       conflicts, and says what to do about each problem. Changes nothing, except that a missing
                                       or doubled menu entry is put right. Exit status:
                                       0 everything fine, 1 warnings only, 2 something is wrong
-  diagnostics [on|off|show]           whether your account sends diagnostics (which step failed, how often; never
+  diagnostics [off|errors|detailed|show]
+                                      whether your account sends diagnostics (which step failed, how often; never
                                       names, paths or messages); show: the last events exactly as they were sent
   version                            version and commit
 

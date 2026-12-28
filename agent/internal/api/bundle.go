@@ -121,6 +121,7 @@ func (c *Client) GetBundle(ctx context.Context, h *http.Client, ids []string, go
 	if err != nil {
 		return err
 	}
+	blob(ctx, 0) // the bytes are counted as they arrive
 	resp, err := c.send(ctx, h, "/api/blobs/get", body, "application/json")
 	if err != nil {
 		return err
@@ -151,6 +152,9 @@ func (c *Client) GetBundle(ctx context.Context, h *http.Client, ids []string, go
 		if _, err := io.ReadFull(resp.Body, ct); err != nil {
 			return fmt.Errorf("download cut short: %w", err)
 		}
+		if m := MeterOf(ctx); m != nil {
+			m.Bytes.Add(int64(n))
+		}
 		if err := got(id, ct); err != nil {
 			return err
 		}
@@ -175,6 +179,7 @@ func (c *Client) PutBundle(ctx context.Context, h *http.Client, blobs []Blob) (r
 		body = binary.BigEndian.AppendUint32(body, uint32(len(b.Data)))
 		body = append(body, b.Data...)
 	}
+	blob(ctx, len(body))
 	resp, err := c.send(ctx, h, "/api/blobs/put", body, "application/octet-stream")
 	if err != nil {
 		return nil, err

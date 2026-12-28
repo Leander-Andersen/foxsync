@@ -15,7 +15,11 @@ func (d *Daemon) diagFailed(step diag.Step, err error) {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
-	diag.For(d.St).Record(diag.Obs{Step: step, Code: diag.Classify(err)})
+	code := diag.Classify(err)
+	if step == diag.StepUpdateCheck || step == diag.StepUpdateInstall {
+		code = diag.ClassifyUpdate(err)
+	}
+	diag.For(d.St).Record(diag.Obs{Step: step, Code: code})
 }
 
 // diagSend sends what waits. It is called between two rounds and does nothing most of the time (see
