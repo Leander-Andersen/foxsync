@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -55,7 +56,7 @@ async function newPage(email) {
 async function look(page, name) {
   for (const [w, size] of SIZES) {
     await page.setViewportSize(size);
-    await page.screenshot({ path: path.join(SHOTS, `${String(++shot).padStart(2, "0")}-${name}-${w}.png`), fullPage: true });
+    await pic(page, { path: path.join(SHOTS, `${String(++shot).padStart(2, "0")}-${name}-${w}.png`), fullPage: true });
     const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     need_(over <= 1, `${name} scrolls sideways at ${w}px by ${over}`);
   }

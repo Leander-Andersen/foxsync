@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { pic } from "./icons.mjs";
 
 const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
 const SHOTS = process.env.CARDS_SHOTS ?? (console.error("missing env CARDS_SHOTS"), process.exit(2));
@@ -88,7 +89,7 @@ async function open(state, { width = 1280, init } = {}) {
   await page.getByRole("heading", { name: "Profiles", level: 1 }).waitFor();
   return page;
 }
-const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name + ".png"), fullPage: true });
+const shot = (page, name) => pic(page, { path: path.join(SHOTS, name + ".png"), fullPage: true });
 const card = (page, name) => page.locator(`article[aria-label="${name}"]`);
 const toggle = (page, name) => card(page, name).locator("button.ptoggle");
 const openCards = (page) => page.locator("button.ptoggle[aria-expanded=true]").count();

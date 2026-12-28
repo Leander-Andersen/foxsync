@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { pic } from "./icons.mjs";
 
 const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
 const SHOTS = process.env.DAILY_SHOTS ?? (console.error("missing env DAILY_SHOTS"), process.exit(2));
@@ -141,7 +142,7 @@ async function open(world, hash = "#/", width = 1280) {
   await page.locator("h1").first().waitFor();
   return page;
 }
-const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name + ".png"), fullPage: true });
+const shot = (page, name) => pic(page, { path: path.join(SHOTS, name + ".png"), fullPage: true });
 const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 const body = (page) => page.locator("main").innerText();
 const hold = async (page, locator) => {

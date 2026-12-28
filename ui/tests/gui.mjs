@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { launch } from "./launch.mjs";
+import { pic } from "./icons.mjs";
 
 const E = process.env;
 const need = (k) => E[k] ?? (console.error("missing env " + k), process.exit(2));
@@ -73,7 +74,7 @@ const openCard = async (card) => {
 };
 const noHScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 async function shot(page, name) {
-  await page.screenshot({ path: path.join(SHOTS, name + ".png"), fullPage: true });
+  await pic(page, { path: path.join(SHOTS, name + ".png"), fullPage: true });
 }
 const text = async (page) => (await page.locator("body").innerText()).replace(/\s+/g, " ");
 
@@ -1045,7 +1046,7 @@ await step("a short press does not sign out, and says how", async () => {
   await so.hover();
   await signer.mouse.down();
   await signer.waitForTimeout(1500);
-  await signer.screenshot({ path: path.join(SHOTS, "signout-holding.png") });
+  await pic(signer, { path: path.join(SHOTS, "signout-holding.png") });
   await signer.mouse.up();
   await signer.getByText("Hold for 3 seconds", { exact: true }).waitFor();
   await signer.waitForTimeout(2200);
@@ -1090,14 +1091,14 @@ await step("on a phone the button is in the top bar; without an account it is th
   await signer.goto(SERVER + "/app/");
   await signer.locator(".topbar").getByRole("button", { name: "Sign out" }).waitFor();
   if (await signer.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) throw new Error("page overflows");
-  await signer.screenshot({ path: path.join(SHOTS, "signout-phone.png") });
+  await pic(signer, { path: path.join(SHOTS, "signout-phone.png") });
   const nobody = await as("nobody@example.org", { colorScheme: "dark" });
   await nobody.goto(SERVER + "/app/");
   const b = nobody.getByRole("button", { name: "Sign out" });
   await b.hover();
   await nobody.mouse.down();
   await nobody.waitForTimeout(1500);
-  await nobody.screenshot({ path: path.join(SHOTS, "signout-noaccount-dark.png") });
+  await pic(nobody, { path: path.join(SHOTS, "signout-noaccount-dark.png") });
   await nobody.mouse.up();
   return (await local.getByRole("button", { name: "Sign out" }).count()) === 0;
 });
