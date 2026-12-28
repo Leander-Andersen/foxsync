@@ -7,9 +7,11 @@
    person installs with an administrator's password.
 2. A launch condition that refuses an older build of the same x.y.z (Windows Installer sees them as the same version).
 3. The old version is removed after the new one is in place, so no file goes missing in an upgrade.
-4. The same input gives the same file: the package code comes from the content, the times from <unix time>.
+4. What `wixl --ext ui` adds although nothing uses it goes away again: its pictures (Binary streams) and its own
+   cancel question. KeepServer is put back right after the registry search: the window reads SERVER.
+5. The same input gives the same file: the package code comes from the content, the times from <unix time>.
 """
-import hashlib, struct, subprocess, sys, uuid
+import hashlib, os, struct, subprocess, sys, tempfile, uuid
 
 END = 0xFFFFFFFE
 
@@ -29,6 +31,14 @@ def prop(path, name):
         if k == name:
             return v
     return ""
+
+
+def rows(path, table):
+    """The first column of every row."""
+    with tempfile.TemporaryDirectory() as tmp:   # msiinfo writes the streams of a table into the current folder
+        out = subprocess.run(["msiinfo", "export", os.path.abspath(path), table], check=True, capture_output=True,
+                             text=True, cwd=tmp).stdout
+    return [line.split("\t")[0] for line in out.splitlines()[3:]]
 
 
 def summary_times(data):
@@ -97,6 +107,12 @@ def main():
     query(path, "INSERT INTO `LaunchCondition` (`Condition`, `Description`) VALUES "
                 "('Installed OR NOT SAVEDBUILD OR SAVEDBUILD <= %d', 'A newer foxsync is already installed.')" % order)
     query(path, "UPDATE `InstallExecuteSequence` SET `Sequence`=6601 WHERE `Action`='RemoveExistingProducts'")
+    query(path, "UPDATE `InstallUISequence` SET `Sequence`=51 WHERE `Action`='KeepServer'")
+    for name in rows(path, "Binary"):
+        query(path, "DELETE FROM `Binary` WHERE `Name`='%s'" % name)
+    for table, column in (("ControlCondition", "Dialog_"), ("ControlEvent", "Dialog_"), ("EventMapping", "Dialog_"),
+                          ("Control", "Dialog_"), ("Dialog", "Dialog")):
+        query(path, "DELETE FROM `%s` WHERE `%s`='CancelDlg'" % (table, column))
     stamp = lambda code: msi(path, "-s", "foxsync", "foxsync", "x64;1033", "{%s}" % code)
     stamp(str(uuid.UUID(int=0)))
     digest = hashlib.sha256(set_times(path, epoch)).hexdigest()
