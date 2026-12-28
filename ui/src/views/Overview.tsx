@@ -8,6 +8,8 @@ import { Banner, Chip, Empty, IconInfo, IconCheck, IconChevron, IconWarn, PageHe
 import { GettingStarted } from "./GettingStarted";
 import { BackgroundBanner, notSyncing, useBackground } from "./Background";
 import { DeletedProfiles } from "./DeletedProfiles";
+import { HealthLine, useHealth, ComputerPill } from "./health";
+import { computerState } from "../health";
 import { PausedBanners, accountPaused, isPaused } from "./Paused";
 import { EnterKeyHint } from "./RecoveryKey";
 import { backend, isLocal, local, refresh, remote, toast, useAsync, useOverview, useReport } from "../store";
@@ -36,6 +38,7 @@ export function Overview({ problems: all }: { problems: Problem[] }) {
     return () => clearInterval(t);
   }, []);
   const background = useBackground(isLocal());
+  const health = useHealth(isLocal());
   if (!ov) return null;
   const profiles = ov.profiles.filter((p) => !p.deleted_at);
   const waiting = awaiting.data ?? [];
@@ -48,7 +51,7 @@ export function Overview({ problems: all }: { problems: Problem[] }) {
   const rows = profiles.map((p) => {
     const r = variantRows(ov, p.id);
     const locked = !!ov.keys?.needs.some((n) => n.profile_id === p.id);
-    const states = cardStates(r, p, { locked, unlinked: unlinked.has(p.id), paused: pause });
+    const states = cardStates(r, p, { locked, unlinked: unlinked.has(p.id), paused: pause, now: ov.now });
     return { p, rows: r, states, level: states[0]!.level };
   });
   // the website has no status of a computer to say that the storage is used up (the local app has QuotaBanner)
@@ -58,7 +61,7 @@ export function Overview({ problems: all }: { problems: Problem[] }) {
   const nobody = profiles.length > 0 && liveDevices(ov).length === 0;
   const paused = isPaused(ov);
   // no "everything is in sync" while nothing moves, or while a deleted profile's folder waits for a decision here
-  const quiet = paused || !!full || !!ov.notices?.length || !!stopped;
+  const quiet = paused || !!full || !!ov.notices?.length || !!stopped || (isLocal() && (!!health.error || (!!health.data && health.data.level !== "ok")));
   // the minute between a delete on the server and this computer noticing: not the beginner's "nothing to sync yet"
   const catchingUp = profiles.length === 0 && (ov.local ?? []).length > 0;
   const needle = q.trim().toLowerCase();
@@ -97,6 +100,7 @@ export function Overview({ problems: all }: { problems: Problem[] }) {
         </div>
       )}
       {stopped && <BackgroundBanner status={stopped} reload={background.reload} />}
+      {isLocal() && <HealthLine health={health} hide={["paused", "profile_conflict", ...(stopped ? ["sync_stopped"] : [])]} />}
       <PausedBanners ov={ov} />
       {full && (
         <div style="margin-bottom:12px" data-testid="storage-full">
@@ -332,7 +336,10 @@ function AskStatus({ ov, allClear }: { ov: Ov; allClear: boolean }) {
 
 /** `summary` is the label of the surrounding card; a row in the same state shows quiet text instead of a pill. Every label has a tooltip that says what it means. */
 export function VariantState({ r, summary }: { r: VRow; summary?: string }) {
-  const u = stateInfo(r.v, r.state);
+  const now = useOverview().data?.now ?? Date.now();
+  const known = computerState(r.device, now);
+  // up to date as far as the data goes, but the computer itself is not known to work: its state is said instead of green
+  const u = r.state === "synced" && known.kind !== "ok" && known.kind !== "server" ? { ...stateInfo(r.v, r.state), level: "neutral" as const } : stateInfo(r.v, r.state);
   const same = summary !== undefined && u.label === summary;
   const text: ComponentChildren =
     r.state === "synced" && r.v.last_push_at ? (
@@ -344,6 +351,7 @@ export function VariantState({ r, summary }: { r: VRow; summary?: string }) {
     );
   return (
     <>
+      {known.kind !== "ok" && known.kind !== "server" && <ComputerPill d={r.device} now={now} />}
       {r.state !== "conflict" &&
         (same ? (
           <span class="muted small" title={u.tip}>
