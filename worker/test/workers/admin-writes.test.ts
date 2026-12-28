@@ -308,6 +308,7 @@ const CASES: Record<string, Case[]> = {
   [`DELETE /api/admin/update-target`]: [targetClear],
   [`PUT ${A}/update-channel`]: [channel],
   [`PUT /api/admin/update-channel`]: [channel],
+  [`PUT ${A}/privacy`]: [async () => ({ path: "privacy", json: { name: "Alice", contact: "privacy@example.org" } })],
   [`PUT ${A}/min-main-version`]: [
     async () => ({ path: "min-main-version", json: { version: await release() } }),
     async () => ({ path: "min-main-version", json: { version: null } }),
