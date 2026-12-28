@@ -2,6 +2,7 @@ import policy from "../../policy/default.json";
 import policySig from "../../policy/default.json.sig";
 import { verifyAccess } from "./access";
 import { publishedVersion, serveAgent } from "./agent";
+import * as Health from "./health";
 import * as B from "./bundle";
 import { cleanup as diagCleanup } from "./diag/store";
 import { authDevice, requireAccount, requireAdminUser, resolveUser, type AccountInfo, type DeviceCtx, type UserCtx } from "./auth";
@@ -80,6 +81,7 @@ add("GET", "/api/profiles/:pid/layers/:layer/snapshots", "device", (c) =>
 add("DELETE", "/api/devices/me", "device", (c) => U.leave(c.env, c.dev));
 add("PATCH", "/api/devices/:did", "device", (c) => U.renameDevice(c.req, c.env, "device:" + c.dev.id, c.dev.accountId, c.p.did!));
 add("PUT", "/api/devices/me/variants", "device", (c) => O.putVariants(c.req, c.env, c.dev));
+add("PUT", "/api/devices/me/health", "device", (c) => Health.putHealth(c.req, c.env, c.dev));
 add("PUT", "/api/bases", "device", (c) => O.putBases(c.req, c.env, c.dev));
 add("GET", "/api/sync-config", "device", (c) => S.deviceConfig(c.env, c.dev));
 add("POST", "/api/sync-request", "device", (c) => S.deviceSyncRequest(c.env, c.dev));

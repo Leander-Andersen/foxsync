@@ -12,7 +12,8 @@ import { exactTime, localDate, localTime } from "../src/time.ts";
 import { createList, pickRows } from "../src/listcore.ts";
 import { parseHash, setQuery } from "../src/store.ts";
 import { partsAt, versions } from "../src/versions.ts";
-// the reader of user lists has its own file of tests
+// the reader of user lists and the computers' state have their own files of tests
+import "./health.mjs";
 import "./csv.mjs";
 import { about, detailWords, who } from "../src/views/admin/auditText.ts";
 

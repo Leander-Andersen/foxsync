@@ -9,6 +9,8 @@ import type { AwaitingDevice, DeviceInfo, Overview, ShareResult } from "../types
 import { clock } from "../format";
 import { Banner, ConfirmDialog, ErrorBox, IconChevron, PageHead, Pill, RefreshBar, Time } from "../ui";
 import { GettingStarted } from "./GettingStarted";
+import { ComputerPill, ComputerProblems } from "./health";
+import { computerState } from "../health";
 import { InstallCommands } from "./Install";
 
 export function Devices() {
@@ -211,6 +213,7 @@ export function Devices() {
                         <div class="muted small">added <Time ms={d.created_at} /></div>
                         {twinMark(ov, d) && <div class="muted small">code <code data-testid="device-fingerprint">{twinMark(ov, d)}</code></div>}
                         <WaitingCode d={d} codes={keys.data?.codes} self={d.id === st.data?.device_id} />
+                        <ComputerProblems d={d} now={now} />
                       </td>
                       <td data-label="Last seen">
                         <Time ms={d.last_seen_at} />
@@ -235,7 +238,8 @@ export function Devices() {
                       <td data-label="Profiles">{d.variants.length}</td>
                       <td data-label="State">
                         <div class="row" style="gap:var(--s2)">
-                          {stale ? (
+                          <ComputerPill d={d} now={now} />
+                          {computerState(d, now).kind !== "server" ? null : stale ? (
                             <Pill level="warn" title={`This computer has not contacted the server for more than ${STALE_DAYS} days. If it is gone for good, remove it.`}>
                               Not seen for {STALE_DAYS}+ days
                             </Pill>

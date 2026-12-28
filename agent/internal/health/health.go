@@ -147,7 +147,7 @@ func Check(env Env) Report {
 	if rejected {
 		add(SignedOut, "", 0, "The server no longer accepts this computer.", "Connect it again: open foxsync and press Connect this computer again.", "")
 	}
-	if !st.HasKeys() {
+	if ring, err := st.KeyringReadOnly(); err == nil && len(ring) == 0 { // read only: Check changes nothing, doctor relies on that
 		add(NoKey, "", 0, "This computer has no encryption key yet.", "Finish the setup: open foxsync.", "")
 	}
 	paused := st.UserPaused() || st.AccountPaused()
