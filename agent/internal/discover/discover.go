@@ -49,6 +49,44 @@ func DefaultRoots(home string, extra []Root) []Root {
 	return roots
 }
 
+// NewProfileRoots is DefaultRoots for adding a profile. Firefox keeps using <base>/.mozilla/firefox while that
+// folder exists and reads <base>/[.]config/mozilla/firefox only without it, so the second one of such a pair is left
+// out then; a folder reached twice (a link) is listed once.
+func NewProfileRoots(home string, extra []Root) []Root {
+	var out []Root
+	seen := map[string]bool{}
+	for _, r := range DefaultRoots(home, extra) {
+		if unreadXDGRoot(home, r.Path) || seen[resolved(r.Path)] {
+			continue
+		}
+		seen[resolved(r.Path)] = true
+		out = append(out, r)
+	}
+	return out
+}
+
+func unreadXDGRoot(home, root string) bool {
+	flatpak := filepath.Join(home, ".var", "app", "org.mozilla.firefox")
+	for _, p := range [][2]string{
+		{filepath.Join(home, ".config", "mozilla", "firefox"), filepath.Join(home, ".mozilla", "firefox")},
+		{filepath.Join(flatpak, "config", "mozilla", "firefox"), filepath.Join(flatpak, ".mozilla", "firefox")},
+	} {
+		if root == p[0] {
+			fi, err := os.Stat(p[1])
+			return err == nil && fi.IsDir()
+		}
+	}
+	return false
+}
+
+// resolved is path with its links followed, or path itself where that fails.
+func resolved(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	return path
+}
+
 // appDataDir is the Windows roaming application data folder (%APPDATA%). Under FOXSYNC_HOME (tests, second-machine
 // simulations) it lives inside that home so the real folder is never touched.
 func appDataDir(home string) string {
@@ -79,6 +117,7 @@ func rootsFor(goos, home, appData string) []Root {
 		{j(".mozilla", "firefox"), Firefox},
 		{j(".config", "mozilla", "firefox"), Firefox},
 		{j(".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"), Firefox},
+		{j(".var", "app", "org.mozilla.firefox", "config", "mozilla", "firefox"), Firefox}, // where a new install of it starts
 		{j("snap", "firefox", "common", ".mozilla", "firefox"), Firefox},
 		{j(".waterfox"), Waterfox},
 		{j(".var", "app", "net.waterfox.waterfox", ".waterfox"), Waterfox},
@@ -93,10 +132,11 @@ func Discover(home string, extra []Root) ([]Profile, error) {
 	for _, r := range DefaultRoots(home, extra) {
 		ps := readRoot(r)
 		for _, p := range ps {
-			if seen[p.Path] {
+			// one folder reached through a link is one profile, under the first name (the one it was always listed by)
+			if seen[resolved(p.Path)] {
 				continue
 			}
-			seen[p.Path] = true
+			seen[resolved(p.Path)] = true
 			out = append(out, p)
 		}
 	}
