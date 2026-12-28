@@ -53,3 +53,11 @@ func HasMapped(browser string) bool {
 	}
 	return false
 }
+
+// LayerNames lists the layers a profile of the browser has: common, its own and, where it takes part, the mapped one.
+func LayerNames(browser string) []string {
+	if HasMapped(browser) {
+		return []string{"common", browser, Mapped}
+	}
+	return []string{"common", browser}
+}

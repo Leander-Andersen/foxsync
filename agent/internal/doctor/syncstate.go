@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"foxsync/internal/policy"
 	"foxsync/internal/state"
 	"foxsync/internal/textsafe"
 )
@@ -119,7 +120,7 @@ func (r *run) checkSync(ctx context.Context, cfg *state.Config, maps []state.Map
 			r.unchecked("sync.layer", GSync, sub, "this profile's folder could not be compared ("+short(c.err)+")."+lastProblem(sr.lines, m, e.Now()))
 			continue
 		}
-		for _, layer := range []string{"common", m.Family, "mapped"} {
+		for _, layer := range policy.LayerNames(m.Family) {
 			var head string
 			if h := heads[m.LogicalID][layer]; h != nil {
 				head = *h
@@ -221,7 +222,7 @@ func (r *run) checkSkipped(sr *syncRun, maps []state.Mapping) {
 			r.pass("sync.unsynced_extensions", GSync, familyTitle(m), "For information: "+said+".")
 		}
 		var big []string
-		for _, layer := range []string{"common", m.Family, "mapped"} {
+		for _, layer := range policy.LayerNames(m.Family) {
 			big = append(big, c.layers[layer].TooLarge...)
 		}
 		if n := len(big); n > 0 {
@@ -242,7 +243,7 @@ func (r *run) checkSkipped(sr *syncRun, maps []state.Mapping) {
 			}
 			r.warn(id, GSync, familyTitle(m), "Not everything here is synced as it is: "+said+".", "Run: foxsync push, which says the same; the synced copy keeps what it had of these.")
 		}
-		for _, layer := range []string{"common", m.Family, "mapped"} {
+		for _, layer := range policy.LayerNames(m.Family) {
 			if n := len(c.layers[layer].Skipped); n > 0 {
 				bad++
 				r.warn(id, GSync, familyTitle(m)+", "+layerWords(layer), itoaN(n)+" file(s) cannot be read and are left out, so the server has an older version of them or none.",

@@ -27,6 +27,7 @@ import (
 	"foxsync/internal/discover"
 	"foxsync/internal/engine"
 	"foxsync/internal/extcompat"
+	"foxsync/internal/policy"
 	"foxsync/internal/release"
 	"foxsync/internal/state"
 	"foxsync/internal/testknob"
@@ -983,7 +984,7 @@ func (d *Daemon) headAge() time.Duration { return min(engine.HeadMaxAge, d.pollE
 
 func (d *Daemon) headsMoved(ctx context.Context, e *engine.Engine, m state.Mapping) (bool, error) {
 	moved := false
-	for _, l := range []string{"common", m.Family, "mapped"} {
+	for _, l := range policy.LayerNames(m.Family) {
 		head, err := e.HeadCached(ctx, m.LogicalID, l, d.headAge())
 		if err != nil {
 			return false, err
@@ -1169,7 +1170,7 @@ func (d *Daemon) logResults(msg string, m state.Mapping, res []engine.LayerResul
 // the same profile on this computer would only make it noise.
 func (d *Daemon) checkWaiting(ctx context.Context, e *engine.Engine, m state.Mapping, w *watch) {
 	var key []string
-	for _, l := range []string{"common", m.Family, "mapped"} {
+	for _, l := range policy.LayerNames(m.Family) {
 		head, err := e.HeadCached(ctx, m.LogicalID, l, d.headAge())
 		if err != nil {
 			return
