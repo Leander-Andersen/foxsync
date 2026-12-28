@@ -30,6 +30,8 @@ const backupUsage = `usage: foxsync admin backup <command>
   remove <group> [--account A]... [--profile P]... [--confirm CODE]
   changes                               changes that still wait
   cancel <change id> [--confirm CODE]   take one back (within a day)
+  storage <account>                     where the account's stored bytes are
+  cleanup <account> [--profile P] --yes delete now what the settings no longer keep (without --yes: only say)
 
 A group, account or profile is named by its id or its exact name, an account also by an address. A command that would
 delete old versions changes nothing and says how many, with a code: run it again with --confirm CODE to go on. Every
@@ -180,6 +182,7 @@ func cmdAdminBackup(ctx context.Context, e *engine.Engine, args []string, out io
 	clearOwn := fs.Bool("clear-own", false, "add: remove the accounts' own rules, so that the group's apply")
 	confirm := fs.String("confirm", "", "go on: the code of the refusal, which says how many versions go")
 	asJSON := fs.Bool("json", false, "print JSON")
+	yes := fs.Bool("yes", false, "cleanup: delete")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -204,6 +207,25 @@ func cmdAdminBackup(ctx context.Context, e *engine.Engine, args []string, out io
 		return nil
 	}
 	switch verb {
+	case "storage", "cleanup":
+		typed, err := arg("an account")
+		if err != nil {
+			return err
+		}
+		if len(profiles) > 1 || (verb == "storage" && len(profiles) > 0) {
+			return usageErr("cleanup takes at most one --profile")
+		}
+		id, err := findMember(ctx, e, "accounts", typed)
+		if err != nil {
+			return err
+		}
+		one := ""
+		if len(profiles) == 1 {
+			if one, err = findMember(ctx, e, "profiles", profiles[0]); err != nil {
+				return err
+			}
+		}
+		return accountStorageCLI(ctx, e, id, one, verb == "cleanup" && *yes, verb == "cleanup", *asJSON, out)
 	case "groups":
 		l, err := backupAll(ctx, e, "groups", url.Values{})
 		if err != nil {
@@ -449,4 +471,102 @@ func explainBackupErr(err error) error {
 		return err
 	}
 	return errors.New(text)
+}
+
+type accountStorage struct {
+	Account   named  `json:"account"`
+	Used      int64  `json:"used_bytes"`
+	Limit     *int64 `json:"limit_bytes"`
+	Removable int    `json:"removable"`
+	Waiting   *int64 `json:"waiting_until"`
+	Parts     []struct {
+		Profile string `json:"profile_id"`
+		Now     int64  `json:"now"`
+		Older   int64  `json:"older"`
+		Free    int64  `json:"freeable"`
+	} `json:"parts"`
+	Profiles []struct {
+		ID        string `json:"id"`
+		Name      string `json:"name"`
+		Versions  int    `json:"versions"`
+		Removable int    `json:"removable"`
+	} `json:"profiles"`
+}
+
+// sizes are the bytes of one profile, or of all with "".
+func (s accountStorage) sizes(profile string) (now, older, free int64) {
+	for _, p := range s.Parts {
+		if profile == "" || p.Profile == profile {
+			now, older, free = now+p.Now, older+p.Older, free+p.Free
+		}
+	}
+	return
+}
+
+func accountStorageCLI(ctx context.Context, e *engine.Engine, id, profile string, delete, cleanup, asJSON bool, out io.Writer) error {
+	var st accountStorage
+	if err := e.API.AccountStorageGet(ctx, id, &st); err != nil {
+		return explainBackupErr(err)
+	}
+	if delete {
+		body := map[string]any{}
+		if profile != "" {
+			body["profile_id"] = profile
+		}
+		var done struct {
+			Removed int   `json:"snapshots_removed"`
+			Before  int64 `json:"bytes_before"`
+			After   int64 `json:"bytes_after"`
+		}
+		if err := e.API.AccountCleanup(ctx, id, body, &done); err != nil {
+			return explainBackupErr(err)
+		}
+		if asJSON {
+			return json.NewEncoder(out).Encode(done)
+		}
+		fmt.Fprintf(out, "%d old version(s) deleted, %s freed\n", done.Removed, bytesText(done.Before-done.After))
+		return nil
+	}
+	if asJSON {
+		return json.NewEncoder(out).Encode(st)
+	}
+	if cleanup {
+		_, _, free := st.sizes(profile)
+		n := st.Removable
+		if profile != "" {
+			n = 0
+			for _, p := range st.Profiles {
+				if p.ID == profile {
+					n = p.Removable
+				}
+			}
+		}
+		fmt.Fprintf(out, "%d old version(s) can go, which frees %s. Nothing was deleted: add --yes to delete them.\n", n, bytesText(free))
+		return nil
+	}
+	now, older, free := st.sizes("")
+	fmt.Fprintf(out, "%s uses %s", st.Account.Name, bytesText(st.Used))
+	if st.Limit != nil {
+		fmt.Fprintf(out, " of %s", bytesText(*st.Limit))
+	}
+	fmt.Fprintf(out, "\nin use now %s, older versions %s, clean-up would free %s\n", bytesText(now), bytesText(older), bytesText(free))
+	for _, p := range st.Profiles {
+		n, o, f := st.sizes(p.ID)
+		fmt.Fprintf(out, "%s  %-24s %s (%d versions; clean-up frees %s)\n", p.ID, p.Name, bytesText(n+o+f), p.Versions, bytesText(f))
+	}
+	return nil
+}
+
+func bytesText(n int64) string {
+	v, unit := float64(n), "bytes"
+	for _, u := range []string{"KB", "MB", "GB", "TB"} {
+		if v < 1024 {
+			break
+		}
+		v, unit = v/1024, u
+	}
+	if unit == "bytes" {
+		return fmt.Sprintf("%d bytes", n)
+	}
+	return fmt.Sprintf("%.1f %s", v, unit)
 }
