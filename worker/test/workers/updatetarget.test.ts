@@ -127,6 +127,7 @@ describe("the update target", () => {
     await publish("0.11.0-b.1");
     await setTarget("0.11.0-b.1");
     await env.BLOBS.put("agent/0.11.0-b.1/manifest.json", '{"version":"0.11.0-b.1","files":{"x":1}}');
+    resetTargetCache(); // half a minute on (test/workers/ops.test.ts has the clock)
     expect(await served()).toMatchObject({ status: 200, version: "0.10.9", target: "0.10.9" });
     expect((await call("/agent/0.11.0-b.1/foxsync-linux-amd64")).status).toBe(503);
     expect((await call("/agent/0.11.0-b.1/manifest.json")).status).toBe(503);
