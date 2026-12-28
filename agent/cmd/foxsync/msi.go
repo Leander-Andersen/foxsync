@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,15 +25,38 @@ import (
 
 // cmdQuit closes all of foxsync that runs for this person: the window's server, the icon and the background sync.
 // Nothing about how it starts is changed. Before an upgrade the MSI runs it, so no file is in use.
-func cmdQuit(st *state.State) error {
+func cmdQuit(st *state.State, args ...string) error {
 	localui.Quit(st)
 	_, terr := tray.StopRunning(st, 10*time.Second)
-	_, serr := service.StopBackground(st.Env, exePath)
+	ran, serr := service.StopBackground(st.Env, exePath)
+	// the installer asks this way: what ran is started again when it is done, also after a quiet install
+	if ran && slices.Contains(args, "--for-install") {
+		serr = errors.Join(serr, os.WriteFile(st.DataPath(resumeFile), []byte("foxsync ran in the background before the install\n"), 0o600))
+	}
 	return errors.Join(terr, serr)
 }
 
+const resumeFile = "resume-after-install"
+
+// cmdMSIResume is the MSI's last step: the background sync that ran before the install runs again. One that did not is
+// left alone.
+func cmdMSIResume(st *state.State, errw io.Writer) error {
+	mark := st.DataPath(resumeFile)
+	if _, err := os.Stat(mark); err != nil {
+		return nil
+	}
+	if err := os.Remove(mark); err != nil {
+		return err
+	}
+	resumeSync(st, errw)
+	return nil
+}
+
+// resumeSync is a variable for tests.
+var resumeSync = ensureDaemon
+
 // closeRunning is a variable for tests.
-var closeRunning = cmdQuit
+var closeRunning = func(st *state.State) error { return cmdQuit(st) }
 
 // cmdMSIRemove is what the MSI's Uninstall asks of foxsync before it removes the files: close, take away what starts it
 // and what it wrote beside the programs. Settings and keys stay.

@@ -31,7 +31,9 @@
 
     <!-- a foxsync that runs is asked to close, and to start again by the window's last page -->
     <CustomAction Id="FindProgram" Property="FOXSYNCPROGRAM" Value="[LocalAppDataFolder]foxsync\foxsyncw.exe"/>
-    <CustomAction Id="Quit" Property="FOXSYNCPROGRAM" ExeCommand="quit" Return="ignore"/>
+    <CustomAction Id="Quit" Property="FOXSYNCPROGRAM" ExeCommand="quit --for-install" Return="ignore"/>
+    <!-- also after a quiet install: what ran in the background runs again -->
+    <CustomAction Id="Resume" FileKey="foxsyncw.exe" ExeCommand="msi-resume" Return="asyncNoWait"/>
     <CustomAction Id="RemoveOwn" FileKey="foxsyncw.exe" ExeCommand="msi-remove" Execute="deferred" Return="ignore"/>
     <CustomAction Id="OpenFoxsync" FileKey="foxsyncw.exe" ExeCommand="welcome &quot;[OriginalDatabase]&quot;" Return="asyncNoWait"/>
     <CustomAction Id="RepairOwn" FileKey="foxsyncw.exe" ExeCommand="repair" Return="asyncNoWait"/>
@@ -47,7 +49,7 @@
     </InstallUISequence>
     <InstallExecuteSequence>
       <Custom Action="KeepServer" After="AppSearch">NOT SERVER AND SAVEDSERVER</Custom>
-      <!-- FindProgram, Quit and RemoveOwn are put here by finish-msi.py: wixl places them differently each time -->
+      <!-- FindProgram, Quit, RemoveOwn and Resume are put here by finish-msi.py: wixl places them differently each time -->
     </InstallExecuteSequence>
 
     <Property Id="OPENFOXSYNC" Value="1"/>

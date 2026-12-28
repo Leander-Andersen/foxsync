@@ -122,3 +122,33 @@ func TestWelcomeClosesTheOldOneFirst(t *testing.T) {
 		t.Fatal("the old one was not closed")
 	}
 }
+
+// After an install the background sync runs again when it ran before it, and only then.
+func TestMSIResume(t *testing.T) {
+	t.Setenv("FOXSYNC_HOME", t.TempDir())
+	st, err := state.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := resumeSync
+	t.Cleanup(func() { resumeSync = old })
+	started := 0
+	resumeSync = func(*state.State, io.Writer) { started++ }
+	if err := cmdMSIResume(st, io.Discard); err != nil || started != 0 {
+		t.Fatal("started although nothing ran before", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(st.DataPath(resumeFile)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.DataPath(resumeFile), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := cmdMSIResume(st, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if started != 1 {
+		t.Fatalf("started %d times", started)
+	}
+}
