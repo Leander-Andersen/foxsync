@@ -7,9 +7,6 @@
 import { asAdmin } from "./admins";
 import { bootstrapAdmins, type Actor } from "./auth";
 import { forgetAccount as forgetDiagnostics } from "./diag/store";
-import { controller } from "./privacy";
-import { useCode, mailCode } from "./deleteCode";
-import { mailReady } from "./inviteMail";
 import { profileStub } from "./profiles";
 import { finishProfile, type Budget } from "./purge";
 import { releaseBlobs } from "./startover";
@@ -122,6 +119,11 @@ interface Job {
 // ---- before ----
 
 type Refusal = "own_account" | "bootstrap_admin" | "last_admin" | "start_over_running";
+
+// loaded when used: the node tests read this file through jobs.ts, and the mail client needs the Workers runtime
+const controller = async (env: Env) => (await import("./privacy")).controller(env);
+const mailReady = async (env: Env) => (await import("./inviteMail")).mailReady(env);
+const codes = () => import("./deleteCode");
 
 /** The server setting that lets people delete their own account (design section 117). Off unless it is '1'. */
 const SELF_ON = "EXISTS (SELECT 1 FROM server_settings WHERE key = 'self_delete' AND value = '1')";
@@ -258,7 +260,7 @@ export async function sendDeletionCode(env: Env, actor: Actor, accountId: string
   if (!(await selfAllowed(env))) throw new HttpError(403, "self_delete_off");
   const t = await target(env, actor, accountId, true);
   if (t.refused) throw new HttpError(409, t.refused);
-  await mailCode(env, accountId, actor.email);
+  await (await codes()).mailCode(env, accountId, actor.email);
   return json({ ok: true });
 }
 
@@ -283,7 +285,7 @@ async function requestDeletion(req: Request, env: Env, actor: Actor, id: string,
   const typed = t.emails.length ? confirm.trim().toLowerCase() : plain(confirm);
   if (!typed || (t.emails.length ? !t.emails.includes(typed) : typed !== plain(t.name))) throw new HttpError(409, "confirm_mismatch");
   // one's own: the mailed code, looked at last so that a mistyped address does not use it up
-  if (self) await useCode(env, id, body.code);
+  if (self) await (await codes()).useCode(env, id, body.code);
   // what foxsync put on a login list that is not connected any more: its note goes with the person, so it is said now
   const old = await env.DB.prepare(
     `SELECT max(list_name) AS list_name, json_group_array(email) AS addresses FROM access_list_parked
