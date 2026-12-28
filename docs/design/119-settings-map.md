@@ -30,6 +30,12 @@ share each setting, and why not where not.
 - On the first sync with the map, where two browsers that now share a choice had chosen differently, one value wins:
   what the profile already agreed on, else what arrives first. The apply backs the profile up.
 
+## What the real browsers showed
+
+Not every shared setting arrives everywhere: some are kept by the browser outside the profile, guarded against outside
+changes, or put back at start; Waterfox keeps four values of its own; four names did not arrive in the browser run and
+are not explained yet. All are listed at the end of SETTINGS.md (`testdata/observed.json`, updated by hand).
+
 ## Blocked, and freed
 
 The word and noise rules block by name, so some plain choices were caught. Those looked at one by one are listed by
