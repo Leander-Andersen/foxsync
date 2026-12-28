@@ -37,10 +37,12 @@ type LocalProfile struct {
 	LogicalID string            `json:"logical_id,omitempty"`
 	Logical   string            `json:"logical_name,omitempty"`
 	Guard     *state.GuardEntry `json:"guard,omitempty"`
+	NoDelete  string            `json:"no_delete,omitempty"` // why there is no Delete for it (Chromium family)
 }
 
 // LocalProfileList is every discovered profile with its in-use, legacy and link state.
 func (e *Engine) LocalProfileList() ([]LocalProfile, error) {
+	e.FinishChromiumDeletes()
 	ps, err := e.LocalProfiles()
 	if err != nil {
 		return nil, err
@@ -48,7 +50,7 @@ func (e *Engine) LocalProfileList() ([]LocalProfile, error) {
 	guards, _ := e.St.Guard()
 	out := []LocalProfile{}
 	for _, p := range ps {
-		lp := LocalProfile{Profile: p}
+		lp := LocalProfile{Profile: p, NoDelete: ChromiumKeepReason(p, ps)}
 		if p.Exists {
 			lp.InUse, lp.InUseWhy = discover.InUse(p.Path)
 		}

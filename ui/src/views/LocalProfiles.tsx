@@ -68,6 +68,7 @@ export function LocalProfiles() {
                           </a>{" "}
                           {p.default && <Pill level="neutral">Default</Pill>}
                           <Path path={p.path} />
+                          {p.no_delete && <div class="small muted nodelete" data-testid="no-delete">{p.no_delete}</div>}
                         </td>
                         <td data-label="State">
                           <LocalStatePills p={p} />
@@ -96,14 +97,16 @@ export function LocalProfiles() {
                               </button>
                             )}
                             {p.not_in_switcher && p.logical_id && !p.unregistered && <SwitcherButton p={p} onDone={lp.reload} />}
-                            <button
-                              class="btn sm ghost danger"
-                              disabled={!p.exists}
-                              onClick={() => setDeleting(p)}
-                              title={p.in_use ? "Close the browser first" : "Move this profile to the trash"}
-                            >
-                              Delete…
-                            </button>
+                            {!p.no_delete && (
+                              <button
+                                class="btn sm ghost danger"
+                                disabled={!p.exists}
+                                onClick={() => setDeleting(p)}
+                                title={p.in_use ? "Close the browser first" : "Move this profile to the trash"}
+                              >
+                                Delete…
+                              </button>
+                            )}
                           </div>
                         </td>
                         <td class="chev-cell">
@@ -138,7 +141,7 @@ function LocalStatePills({ p }: { p: LocalProfile }) {
       {p.empty && p.exists && <Pill level="neutral" title="Has no preferences or bookmarks: the browser never ran on it">Empty</Pill>}
       {p.unregistered && <Pill level="warn" title="This folder is not in the browser's profile list, so the browser does not show it">Not registered</Pill>}
       {p.guard && <Pill level="bad">Opened with {familyName(p.guard.seen)}</Pill>}
-      {p.exists && !p.in_use && !p.empty && !p.guard && !p.unregistered && <span class="muted small">Closed</span>}
+      {p.exists && !p.in_use && !p.empty && !p.guard && !p.unregistered && <span class="muted small nowrap">Closed</span>}
     </div>
   );
 }
@@ -207,10 +210,13 @@ export function LocalProfileDetail({ path }: { path: string }) {
                 Stop syncing…
               </button>
             )}
-            <button class="btn danger" data-testid="detail-delete" disabled={!p.exists} onClick={() => setDeleting(true)} title={p.in_use ? "Close the browser first" : "Move this profile to the trash"}>
-              Delete…
-            </button>
+            {!p.no_delete && (
+              <button class="btn danger" data-testid="detail-delete" disabled={!p.exists} onClick={() => setDeleting(true)} title={p.in_use ? "Close the browser first" : "Move this profile to the trash"}>
+                Delete…
+              </button>
+            )}
           </div>
+          {p.no_delete && <p class="small muted" data-testid="no-delete">{p.no_delete}</p>}
           {!p.logical_id && !p.unregistered && (
             <p class="muted small" style="margin-bottom:0">
               Sync creates a new synced profile from this one, or adds it to an existing one. Once it is synced you can also add it to the other browser or copy it from the synced profile's page.

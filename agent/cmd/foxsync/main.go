@@ -109,7 +109,7 @@ usage: foxsync <command> [flags]
                                       one-time, unlinked copy of a synced profile into a new local profile
   profile delete <local-profile> --yes [--name <exact name>] [--also-server] [--no-open]
                                       move a local profile's folder to foxsync's trash (never removed), take it
-                                      out of profiles.ini and unlink it; refused while the browser runs it.
+                                      out of the browser's list and unlink it; refused while the browser runs it.
                                       --also-server also prints (and opens, unless --no-open) the web app page
                                       where you confirm deleting the synced copy from the server
   notices [--dismiss <id>|--all]      synced profiles that were deleted on the server: this computer unlinked its
@@ -2090,11 +2090,15 @@ func cmdProfile(ctx context.Context, e *engine.Engine, args []string, in io.Read
 			return usageErr("usage: foxsync profile delete <local-profile> --yes [--name <exact name>]")
 		}
 		if !*yes {
-			return usageErr("this moves the profile folder to foxsync's trash and removes it from profiles.ini; add --yes to do it")
+			return usageErr("this moves the profile folder to foxsync's trash and takes it out of the browser's profile list; add --yes to do it")
 		}
 		r, err := e.DeleteLocalProfile(pos[0], *name, *name != "")
 		if r != nil {
-			fmt.Fprintf(out, "deleted %s profile %q: folder moved to %s (profiles.ini saved as %s)\n", r.Family, r.Name, r.Trash, r.IniBackup)
+			list := "profiles.ini"
+			if discover.IsChromium(r.Family) {
+				list = "Local State"
+			}
+			fmt.Fprintf(out, "deleted %s profile %q: folder moved to %s (%s saved as %s)\n", r.Family, r.Name, r.Trash, list, r.IniBackup)
 			if r.StoreBackup != "" {
 				fmt.Fprintf(out, "  removed from the Profile Groups store (copy: %s)\n", r.StoreBackup)
 			}
