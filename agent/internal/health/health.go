@@ -184,7 +184,10 @@ func Check(env Env) Report {
 	}
 	if u := note.Update; u != nil && u.Running == env.Version {
 		network := u.Why == word(diag.CodeOffline) || u.Why == word(diag.CodeTimeout)
-		if !network || now.Sub(time.UnixMilli(u.Since)) >= offlineUpdate {
+		// a program file that is missing is already said; the update that failed for it is not a second fault
+		gone := (u.Why == word(diag.CodeProgramMissing) || u.Why == word(diag.CodeFileMissing)) &&
+			slices.ContainsFunc(rep.Problems, func(p Problem) bool { return p.Code == ProgramMissing })
+		if !gone && (!network || now.Sub(time.UnixMilli(u.Since)) >= offlineUpdate) {
 			fix := "Press Try again. If it stays, tell your administrator."
 			if u.Why == word(diag.CodeBlocked) {
 				fix = antivirusAdvice
@@ -301,7 +304,7 @@ func whyWords(why string) string {
 		return "a file may not be written"
 	case word(diag.CodeBadDownload):
 		return "the download was damaged"
-	case word(diag.CodeFileMissing):
+	case word(diag.CodeFileMissing), word(diag.CodeProgramMissing):
 		return "a file is missing"
 	}
 	return "an unexpected error"

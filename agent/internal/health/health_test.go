@@ -111,6 +111,12 @@ func TestProgramFiles(t *testing.T) {
 	}
 	env.GOOS, env.Exe = "linux", filepath.Join(dir, "gone")
 	want(t, env, Broken, ProgramMissing)
+	// the update that failed for the missing file is not said a second time
+	NoteUpdate(env.St, "1.2.3", os.ErrNotExist)
+	if err := env.St.UpdateHealth(func(n *state.HealthNote) { n.Update.Why = word(diag.CodeProgramMissing) }); err != nil {
+		t.Fatal(err)
+	}
+	want(t, env, Broken, ProgramMissing)
 }
 
 func TestStoppedSignedOutPausedAutostart(t *testing.T) {
