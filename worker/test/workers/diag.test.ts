@@ -99,7 +99,7 @@ describe("diagnostics", () => {
     expect((await call("/app/api/admin/diag", { method: "PUT", as: d.email, json: { on: false } })).status).toBe(403);
     expect((await call("/app/api/admin/diag", { token: d.access })).status).toBe(403);
     // the computers' routes hand out no events at all
-    expect(Object.keys(await state(other)).sort()).toEqual(["account", "answered", "choice", "server_on"]);
+    expect(Object.keys(await state(other)).sort()).toEqual(["account", "answered", "choice", "detail_request", "detail_until", "level", "levels", "server_on"]);
     const all = await admin();
     const offline = all.groups.find((g: any) => g.code === "offline");
     expect(offline).toMatchObject({ step: "push", computers: 2, count: 5 });
@@ -209,5 +209,117 @@ describe("diagnostics", () => {
       expect([how, r.status]).toEqual([how, 200]);
       expect(await stored()).toHaveLength(0);
     }
+  });
+});
+
+describe("diagnostics levels", () => {
+  const step = (over: Record<string, unknown> = {}) => ({
+    time: Math.floor(Date.now() / 1000), version: "0.13.0-b.4", os: "linux", os_version: "7.0.14", arch: "amd64", browser: "brave", family: "chromium",
+    layer: "common", step: "scan", result: "ok", code: "other", run: 7, seq: 1, found: { bookmarks: 200 }, duration_ms: 1234, ...over,
+  });
+  const detail = (d: Dev, on = true) => call("/api/diag/choice", { method: "PUT", token: d.access, json: { on, detailed: true } });
+  const sendSteps = async (d: Dev, steps: unknown, answered?: number) =>
+    call("/api/diag/steps", { method: "POST", token: d.access, json: { answered: answered ?? (await state(d)).answered, steps } });
+  const steps = async () => (await env.DIAG_DB!.prepare("SELECT * FROM diag_steps").all()).results;
+  const account = async (d: Dev) => (await env.DB.prepare("SELECT account_id FROM devices WHERE id = ?1").bind(d.deviceId).first<{ account_id: string }>())!.account_id;
+
+  beforeEach(async () => {
+    const db = (await diagDB(baseEnv()))!;
+    await db.batch([db.prepare("DELETE FROM diag_steps"), db.prepare("DELETE FROM diag_detail"), db.prepare("DELETE FROM diag_requests")]);
+  });
+
+  it("holds detailed for 7 days, with a new mark for each change of level", async () => {
+    const d = await device();
+    await choose(d, true);
+    const errors = await state(d);
+    expect(errors).toMatchObject({ levels: true, level: "errors", detail_until: 0 });
+    expect((await sendSteps(d, [step()])).status).toBe(409);
+    await detail(d);
+    const on = await state(d);
+    expect(on.level).toBe("detailed");
+    expect(on.answered).toBeGreaterThan(errors.answered);
+    expect(on.detail_until - Date.now()).toBeGreaterThan(6.9 * 86_400_000);
+    await detail(d); // renewed: the same mark
+    expect((await state(d)).answered).toBe(on.answered);
+    expect((await sendSteps(d, [step()])).status).toBe(200);
+    await env.DIAG_DB!.prepare("UPDATE diag_detail SET until = 1").run();
+    expect(await state(d)).toMatchObject({ choice: "on", level: "errors", detail_until: 0 });
+    expect((await sendSteps(d, [step({ seq: 2 })])).status).toBe(409);
+    // an older program's "on" is errors, and errors still go up
+    await detail(d);
+    await choose(d, true);
+    expect((await state(d)).level).toBe("errors");
+    expect((await send(d, [event()])).status).toBe(200);
+    await choose(d, false);
+    expect(await steps()).toHaveLength(0);
+    expect(await stored()).toHaveLength(0);
+  });
+
+  it("keeps of a step only numbers and listed values", async () => {
+    const d = await device();
+    await detail(d);
+    const secret = "https://example.org/alice/bookmarks.html";
+    const r = await sendSteps(d, [
+      step({
+        message: secret, code: secret, browser: secret, family: secret, layer: secret, os: secret, os_version: secret, arch: secret, run: secret, bytes: secret,
+        result: secret, found: { bookmarks: secret, [secret]: 3, files: 4 }, why: { [secret]: 1, excluded: 2 }, left_out: secret, uploaded: [secret],
+      }),
+      step({ step: secret }),
+      step({ version: secret }),
+      secret,
+      null,
+    ]);
+    expect(await jsonOf(r)).toEqual({ stored: 1 });
+    const [row] = await steps();
+    expect(JSON.stringify(row)).not.toContain("alice");
+    expect(JSON.parse(row!.data as string)).toEqual({ os: "other", os_version: "0", arch: "other", found: { files: 4 }, left_out: {}, uploaded: {}, written: {}, why: { excluded: 2 }, duration_ms: 1200 });
+    // every field of what is shown is a number or a listed value (names are the administrator's own lookup)
+    const view = await admin("?computer=" + d.deviceId);
+    expect(view.steps).toHaveLength(1);
+    expect(view.steps[0]).toMatchObject({ step: "scan", result: "failed", code: "other", browser: "none", family: "none", layer: "none", run: 0 });
+  });
+
+  it("caps steps per computer and day without touching errors", async () => {
+    const d = await device();
+    await detail(d);
+    const fifty = () => Array.from({ length: 50 }, (_, i) => step({ seq: i }));
+    for (let i = 0; i < 20; i++) expect((await sendSteps(d, fifty())).status).toBe(200);
+    expect((await sendSteps(d, [step()])).status).toBe(429);
+    expect((await send(d, [event()])).status).toBe(200);
+    await cleanup(baseEnv(), Date.now() + KEEP_MS + 1000);
+    expect(await steps()).toHaveLength(0);
+  });
+
+  it("lets an administrator ask and filter, never switch it on", async () => {
+    const d = await device();
+    await choose(d, true);
+    const id = await account(d);
+    const ask = (account_id: string, on = true) => call("/app/api/admin/diag/request", { method: "PUT", as: ADMIN, json: { account_id, ask: on } });
+    expect((await ask(id)).status).toBe(200);
+    expect((await state(d)).detail_request).toBeGreaterThan(0);
+    expect((await state(d)).level).toBe("errors");
+    const row = async () => (await admin()).accounts.find((a: { id: string }) => a.id === id);
+    expect(await row()).toMatchObject({ level: "errors", me: false });
+    expect((await row()).asked).toBeGreaterThan(0);
+    // no: the answer stays
+    await call("/api/diag/choice", { method: "PUT", token: d.access, json: { decline: true } });
+    expect(await state(d)).toMatchObject({ level: "errors", detail_request: 0 });
+    await ask(id);
+    await detail(d);
+    expect(await state(d)).toMatchObject({ level: "detailed", detail_request: 0 });
+    await sendSteps(d, [step()]);
+    expect((await admin("?level=detailed&step=scan")).steps).toHaveLength(1);
+    expect((await admin("?level=errors")).steps).toHaveLength(0);
+    expect((await admin("?account=" + id + "&since=60")).steps).toHaveLength(1);
+    // the server's switch turns the steps off too
+    await call("/app/api/admin/diag", { method: "PUT", as: ADMIN, json: { on: false } });
+    expect((await sendSteps(d, [step({ seq: 2 })])).status).toBe(409);
+    // the command line: an administrator's computer only
+    expect((await call("/api/admin/diag", { token: d.access })).status).toBe(403);
+    const boss = await enrollDevice(undefined, ADMIN);
+    expect((await call("/api/admin/diag?since=60", { token: boss.access })).status).toBe(200);
+    // deleting the account takes all of it
+    await forgetAccount(baseEnv(), id);
+    expect(await steps()).toHaveLength(0);
   });
 });

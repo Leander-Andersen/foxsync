@@ -10,6 +10,11 @@ export const MAX_POSTS_PER_DAY = 300;
 export const MAX_EVENTS_PER_ACCOUNT_DAY = 2000;
 /** Different versions one computer may name in a day: its own, and a few older ones still waiting after updates. */
 export const MAX_VERSIONS_PER_DAY = 5;
+/** Steps of the detailed level, in their own table with their own limits, so that they never crowd out an error. */
+export const MAX_STEPS_PER_DAY = 1000;
+export const MAX_STEPS_PER_ACCOUNT_DAY = 3000;
+/** How long the detailed level holds before it goes back to errors only. */
+export const DETAIL_MS = 7 * 86_400_000;
 
 // one list of statements per version; a later version is appended and only adds
 const VERSIONS: string[][] = [
@@ -26,6 +31,18 @@ const VERSIONS: string[][] = [
     "CREATE INDEX IF NOT EXISTS diag_events_device ON diag_events (device_id)",
     "CREATE INDEX IF NOT EXISTS diag_events_received ON diag_events (received_at)",
     "CREATE TABLE IF NOT EXISTS diag_usage (device_id TEXT NOT NULL, day INTEGER NOT NULL, events INTEGER NOT NULL, posts INTEGER NOT NULL, PRIMARY KEY (device_id, day))",
+  ],
+  // the three levels: a row in diag_detail makes a yes "detailed" until then; diag_requests is an administrator's question
+  [
+    "CREATE TABLE IF NOT EXISTS diag_detail (account_id TEXT PRIMARY KEY, until INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS diag_requests (account_id TEXT PRIMARY KEY, at INTEGER NOT NULL)",
+    `CREATE TABLE IF NOT EXISTS diag_steps (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id TEXT NOT NULL, device_id TEXT NOT NULL,
+      received_at INTEGER NOT NULL, at INTEGER NOT NULL, version TEXT NOT NULL, step TEXT NOT NULL, result TEXT NOT NULL, code TEXT NOT NULL,
+      browser TEXT NOT NULL, family TEXT NOT NULL, layer TEXT NOT NULL, run INTEGER NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL, eid INTEGER NOT NULL DEFAULT 0)`,
+    "CREATE UNIQUE INDEX IF NOT EXISTS diag_steps_eid ON diag_steps (device_id, eid) WHERE eid > 0",
+    "CREATE INDEX IF NOT EXISTS diag_steps_account ON diag_steps (account_id)",
+    "CREATE INDEX IF NOT EXISTS diag_steps_device ON diag_steps (device_id, at)",
+    "CREATE INDEX IF NOT EXISTS diag_steps_received ON diag_steps (received_at)",
   ],
 ];
 
@@ -78,22 +95,36 @@ export interface Choice {
   choice: "on" | "off" | null;
   /** the mark of the answer; 0 without one */
   at: number;
+  /** "detailed" holds until then; 0 when it does not */
+  until: number;
+  /** when an administrator asked for "detailed"; 0 when nothing is asked */
+  asked: number;
 }
+
+export type Level = "off" | "errors" | "detailed" | "";
+export const levelOf = (c: Choice): Level => (c.choice === "off" ? "off" : c.choice === "on" ? (c.until ? "detailed" : "errors") : "");
 
 export async function choiceOf(env: Env, db: D1Database, accountId: string): Promise<Choice> {
-  const r = await db.prepare("SELECT answer, at, who FROM diag_choices WHERE account_id = ?1").bind(accountId).first<{ answer: number; at: number; who: string }>();
-  if (!r || r.who !== (await whoIs(env, accountId))) return { choice: null, at: 0 };
-  return { choice: r.answer === 1 ? "on" : "off", at: r.at };
+  const [rows, detail, request] = await db.batch<Record<string, unknown>>([
+    db.prepare("SELECT answer, at, who FROM diag_choices WHERE account_id = ?1").bind(accountId),
+    db.prepare("SELECT until FROM diag_detail WHERE account_id = ?1 AND until > ?2").bind(accountId, Date.now()),
+    db.prepare("SELECT at FROM diag_requests WHERE account_id = ?1").bind(accountId),
+  ]);
+  const asked = Number(request!.results[0]?.at ?? 0);
+  const r = rows!.results[0] as { answer: number; at: number; who: string } | undefined;
+  if (!r || r.who !== (await whoIs(env, accountId))) return { choice: null, at: 0, until: 0, asked };
+  const on = r.answer === 1;
+  return { choice: on ? "on" : "off", at: r.at, until: on ? Number(detail!.results[0]?.until ?? 0) : 0, asked };
 }
 
-/** Stores an answer. The same answer given again keeps its mark. */
-export function choiceStmt(db: D1Database, accountId: string, on: boolean, who: string): D1PreparedStatement {
+/** Stores an answer. The same answer given again keeps its mark, unless the level changes with it. */
+export function choiceStmt(db: D1Database, accountId: string, on: boolean, who: string, newLevel = false): D1PreparedStatement {
   return db
     .prepare(
       `INSERT INTO diag_choices (account_id, answer, at, who) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (account_id) DO UPDATE SET
-         at = CASE WHEN answer = ?2 AND who = ?4 THEN at ELSE MAX(?3, at + 1) END, answer = ?2, who = ?4`,
+         at = CASE WHEN answer = ?2 AND who = ?4 AND ?5 = 0 THEN at ELSE MAX(?3, at + 1) END, answer = ?2, who = ?4`,
     )
-    .bind(accountId, on ? 1 : 0, Date.now(), who);
+    .bind(accountId, on ? 1 : 0, Date.now(), who, newLevel ? 1 : 0);
 }
 
 // ---- what the rest of the Worker calls when an account or a computer goes (nothing to do without the module) ----
@@ -121,14 +152,26 @@ export async function forgetAccount(env: Env, accountId: string, also: { account
   await db.batch([
     db.prepare(`DELETE FROM diag_events WHERE account_id ${list(1)} OR device_id ${list(2)}`).bind(accounts, devices),
     db.prepare(`DELETE FROM diag_choices WHERE account_id ${list(1)}`).bind(accounts),
-    db.prepare(`DELETE FROM diag_usage WHERE device_id IN (SELECT 'account:' || value FROM json_each(?1)) OR device_id ${list(2)}`).bind(accounts, devices),
+    db.prepare(`DELETE FROM diag_steps WHERE account_id ${list(1)} OR device_id ${list(2)}`).bind(accounts, devices),
+    db.prepare(`DELETE FROM diag_detail WHERE account_id ${list(1)}`).bind(accounts),
+    db.prepare(`DELETE FROM diag_requests WHERE account_id ${list(1)}`).bind(accounts),
+    db
+      .prepare(
+        `DELETE FROM diag_usage WHERE device_id IN (SELECT 'account:' || value FROM json_each(?1) UNION SELECT 's:account:' || value FROM json_each(?1))
+           OR device_id IN (SELECT value FROM json_each(?2) UNION SELECT 's:' || value FROM json_each(?2))`,
+      )
+      .bind(accounts, devices),
   ]);
 }
 
 /** A removed computer: its events. */
 export function forgetDevice(env: Env, deviceId: string): Promise<void> {
   return quietly(env, "forgetDevice", (db) =>
-    db.batch([db.prepare("DELETE FROM diag_events WHERE device_id = ?1").bind(deviceId), db.prepare("DELETE FROM diag_usage WHERE device_id = ?1").bind(deviceId)]),
+    db.batch([
+      db.prepare("DELETE FROM diag_events WHERE device_id = ?1").bind(deviceId),
+      db.prepare("DELETE FROM diag_steps WHERE device_id = ?1").bind(deviceId),
+      db.prepare("DELETE FROM diag_usage WHERE device_id IN (?1, 's:' || ?1)").bind(deviceId),
+    ]),
   );
 }
 
@@ -163,6 +206,12 @@ export function mergeAccounts(env: Env, target: string, source: string, before: 
       result === "on"
         ? db.prepare("UPDATE diag_events SET account_id = ?1 WHERE account_id = ?2").bind(target, source)
         : db.prepare("DELETE FROM diag_events WHERE account_id IN (?1, ?2)").bind(target, source),
+      result === "on"
+        ? db.prepare("UPDATE diag_steps SET account_id = ?1 WHERE account_id = ?2").bind(target, source)
+        : db.prepare("DELETE FROM diag_steps WHERE account_id IN (?1, ?2)").bind(target, source),
+      // the detailed level was each account's own choice: it is chosen again
+      db.prepare("DELETE FROM diag_detail WHERE account_id IN (?1, ?2)").bind(target, source),
+      db.prepare("DELETE FROM diag_requests WHERE account_id = ?1").bind(source),
       db.prepare("DELETE FROM diag_choices WHERE account_id = ?1").bind(source),
       // an answer given since the merge stands
       result === null
@@ -183,6 +232,8 @@ export async function cleanup(env: Env, now = Date.now()): Promise<void> {
   if (!db) return;
   await db.batch([
     db.prepare("DELETE FROM diag_events WHERE received_at < ?1").bind(now - KEEP_MS),
+    db.prepare("DELETE FROM diag_steps WHERE received_at < ?1").bind(now - KEEP_MS),
+    db.prepare("DELETE FROM diag_detail WHERE until < ?1").bind(now),
     db.prepare("DELETE FROM diag_usage WHERE day < ?1").bind(Math.floor(now / 86_400_000) - 1),
   ]);
 }

@@ -174,6 +174,11 @@ const revokeIt: Case = async () => ({ path: `devices/${(await computer()).device
 
 /** Keyed by the route; `path` in the answer is below /app/api/admin/ or /api/admin/. Several cases: several write paths. */
 const CASES: Record<string, Case[]> = {
+  [`PUT ${A}/diag/request`]: [
+    async () => {
+      return { path: "diag/request", json: { account_id: (await person()).id, ask: true } };
+    },
+  ],
   [`POST ${A}/accounts/:id/disable`]: [async () => ({ path: `accounts/${(await person()).id}/disable`, json: {} })],
   [`POST ${A}/accounts/:id/enable`]: [
     async () => {
