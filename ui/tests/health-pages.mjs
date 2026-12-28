@@ -101,12 +101,12 @@ await step("stopped background sync: status, local page, server and website say 
 await step("a removed program file: said with the antivirus advice", async () => {
   fs.renameSync(FS, FS + ".taken");
   await local.reload();
-  if (!(await until(async () => /is gone\. An antivirus program probably removed it/.test(await text(local, "health"))))) return false;
+  if (!(await until(async () => /The program file foxsync is missing\. An antivirus program probably removed it/.test(await text(local, "health"))))) return false;
   if (!/tell your administrator/.test(await text(local, "health"))) return false;
   await shot(local, "local-removed");
   if (!(await until(async () => (await codesOf("machine-A")).includes("program_missing")))) return false;
   await web.reload();
-  if (!(await until(async () => /A foxsync program file is gone/.test(await body(web))))) return false;
+  if (!(await until(async () => /A foxsync program file is missing/.test(await body(web))))) return false;
   await shot(web, "web-computers-attention");
   const d = (await devices()).find((x) => x.name === "machine-A");
   await go(web, "#/devices/" + d.id);

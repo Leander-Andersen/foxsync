@@ -10,7 +10,7 @@ const PRESS_RETRY = "Open foxsync on that computer and press Try again.";
 
 /** Each code: broken or not, the reason, and what to do at that computer. */
 export const CODES: Record<string, { broken?: true; text: string; fix: string }> = {
-  program_missing: { broken: true, text: "A foxsync program file is gone. An antivirus program probably removed it.", fix: "Do not just allow it: tell your administrator. Then press Repair in foxsync on that computer." },
+  program_missing: { broken: true, text: "A foxsync program file is missing. An antivirus program probably removed it.", fix: "If your security program warned about foxsync, tell your administrator before allowing it. Then press Repair in foxsync on that computer." },
   program_mismatch: { broken: true, text: "The two foxsync programs are not the same version.", fix: PRESS_REPAIR },
   signed_out: { broken: true, text: "It is signed out.", fix: "Connect it again in foxsync on that computer." },
   update_required: { broken: true, text: "It must update before it can sync changes.", fix: PRESS_RETRY },
