@@ -1,15 +1,18 @@
 // The administrator's page of the diagnostics module (DESIGN section 101): the switch for the whole server and what
 // computers reported.
 import { useEffect, useState } from "preact/hooks";
-import { diagAdmin, diagStatus } from "../../diagApi";
-import { adviceWords, codeWords, kindWords, stepWords, systemWords, tookWords } from "../../diagWords";
+import { diagAdmin, diagStatus, type DiagAccount, type DiagCounts, type DiagStep } from "../../diagApi";
+import { adviceWords, codeWords, detailStepWords, kindWords, layerWords, resultWords, stepFacts, stepWords, systemWords, tookWords, untilWords } from "../../diagWords";
 import { bytes, familyName, plural } from "../../format";
 import { ListFoot, SearchBox } from "../../list";
 import { useAsync } from "../../store";
 import { Empty, ErrorBox, Loading, PageHead, Pill, RefreshBar, Spinner, Time, useAction } from "../../ui";
 import { useFilters } from "./filters";
 
-const KEYS = ["computer", "version", "code", "q"] as const;
+const KEYS = ["account", "computer", "level", "step", "version", "code", "q"] as const;
+/** Syncs shown step by step. */
+const RUNS = 10;
+const STEP_FILTER = ["start", "key", "sync", "push", "pull", "apply", "first_transfer", "merge", "login", "update_check", "update_install", "scan", "upload", "download", "update_download", "update_place", "update_restart"];
 /** Single events shown at once; the server answers with the newest 200. */
 const PAGE = 50;
 const MOST = 200;
@@ -50,12 +53,110 @@ function WithoutLists({ error, retry }: { error: unknown; retry: () => void }) {
   );
 }
 
+const levelWords = (a: DiagAccount) => (a.level === "detailed" ? "Detailed until " + untilWords(a.until) : a.level === "errors" ? "Errors" : a.level === "off" ? "Off" : "Not answered");
+
+/** Every account's level. Detailed can be asked for; only the person switches it on. */
+function Levels({ accounts, onDone }: { accounts: DiagAccount[]; onDone: () => void }) {
+  const a = useAction();
+  const ask = (x: DiagAccount) =>
+    void a.run(async () => {
+      await diagAdmin.ask(x.id, !x.asked);
+      onDone();
+    });
+  return (
+    <section class="block" aria-label="Level per account">
+      <header>
+        <h3>Level per account</h3>
+      </header>
+      {a.error && <ErrorBox error={a.error} what="Could not change it" />}
+      <div class="card wide">
+        <table class="t" data-testid="diag-accounts" aria-label="Level per account">
+          <thead>
+            <tr>
+              <th>Person</th>
+              <th>Level</th>
+              <th>Detailed</th>
+            </tr>
+          </thead>
+          <tbody>
+            {accounts.map((x) => (
+              <tr key={x.id}>
+                <td class="nm wrapany" data-label="Person">{x.name || x.email}</td>
+                <td data-label="Level">{levelWords(x)}</td>
+                <td data-label="Detailed">
+                  {x.me ? (
+                    <a href="#/settings">Your own: in Settings</a>
+                  ) : x.level === "detailed" ? (
+                    <span class="muted">On</span>
+                  ) : (
+                    <>
+                      {x.asked > 0 && <span class="muted small">Asked, not answered. </span>}
+                      <button class="btn sm" data-testid={"diag-ask-" + x.id} disabled={a.busy} onClick={() => ask(x)}>
+                        {x.asked ? "Take the question back" : "Ask for Detailed"}
+                      </button>
+                    </>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/** The newest syncs of the steps shown, each with its steps in order. */
+function Timeline({ steps }: { steps: DiagStep[] }) {
+  const runs = new Map<string, DiagStep[]>();
+  for (const s of steps) {
+    // a step of an update belongs to no sync
+    const key = s.device_id + " " + (s.run || `${s.at}-${s.step}`);
+    runs.set(key, [...(runs.get(key) ?? []), s]);
+  }
+  return (
+    <section class="block" aria-label="Step by step" data-testid="diag-timeline">
+      <header>
+        <h3>Step by step</h3>
+        <span class="sub">Detailed level, newest first. Choose a computer to see only its syncs.</span>
+      </header>
+      {[...runs.entries()].slice(0, RUNS).map(([key, all]) => {
+        const list = [...all].sort((x, y) => x.seq - y.seq || x.at - y.at);
+        const first = list[0]!;
+        let found: DiagCounts | undefined;
+        return (
+          <div class="card pad stack" key={key}>
+            <p>
+              <strong>{first.computer}</strong> <span class="muted small wrapany">{first.account}</span> · <Time ms={first.at} />
+              {first.browser !== "none" && " · " + familyName(first.browser)}
+            </p>
+            <ol class="diag-run">
+              {list.map((s, i) => {
+                if (s.step === "scan") found = s.found;
+                return (
+                  <li key={i}>
+                    <strong>{detailStepWords(s.step)}</strong>
+                    {s.layer !== "none" && ` (${layerWords(s.layer)})`}: {resultWords(s.result)}
+                    {s.code && ", " + codeWords(s.code)}
+                    <span class="small muted"> {stepFacts(s, found).join(" · ")}</span>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+
 /** Administrator: the switch for the whole server, and what computers reported. */
 export function DiagAdmin() {
   const [filter, setFilter] = useFilters(KEYS);
   const [shown, setShown] = useState(PAGE);
-  useEffect(() => setShown(PAGE), [filter.computer, filter.version, filter.code, filter.q]);
-  const v = useAsync(() => diagAdmin.view(filter), [filter.computer, filter.version, filter.code, filter.q]);
+  const chosen = KEYS.map((k) => filter[k]);
+  useEffect(() => setShown(PAGE), chosen);
+  const v = useAsync(() => diagAdmin.view(filter), chosen);
   const codes = useAsync(async () => [...new Set((await diagAdmin.view({})).groups.map((g) => g.code))].sort(), []);
   const d = v.data;
   if (v.error && !d) {
@@ -93,18 +194,23 @@ export function DiagAdmin() {
       <ServerSwitch on={d.server_on} onDone={v.reload} />
       <div class="filters" style="margin-top:12px">
         <SearchBox label="Search computer or person" value={filter.q} onInput={(q) => setFilter({ q })} />
+        {select("account", "Person", d.accounts.map((a) => [a.id, a.name || a.email]))}
+        {select("level", "Level", [["off", "Off"], ["errors", "Errors"], ["detailed", "Detailed"]])}
+        {select("step", "Step", STEP_FILTER.map((x) => [x, detailStepWords(x) === x ? stepWords(x) : detailStepWords(x)]))}
         {select("computer", "Computer", d.computers.map((c) => [c.id, c.account ? `${c.name} (${c.account})` : c.name]))}
         {select("version", "Version", d.versions.map((x) => [x, x]))}
         {select("code", "What happened", (codes.data ?? []).map((x) => [x, codeWords(x)]))}
       </div>
       {filtered && (
         <p class="row small">
-          <button class="btn sm" onClick={() => setFilter({ computer: "", version: "", code: "", q: "" })}>
+          <button class="btn sm" onClick={() => setFilter({ account: "", computer: "", level: "", step: "", version: "", code: "", q: "" })}>
             Clear filters
           </button>
         </p>
       )}
       {v.error && <ErrorBox error={v.error} retry={v.reload} />}
+      <Levels accounts={d.accounts} onDone={v.reload} />
+      {d.steps.length > 0 && <Timeline steps={d.steps} />}
       {d.groups.length === 0 ? (
         <Empty title="No events">
           <p>Nothing was reported{filtered ? " that matches the filter" : " in the last 14 days"}.</p>

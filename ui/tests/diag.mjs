@@ -91,10 +91,10 @@ if (PHASE === "overview") {
     return (await local.getByTestId("diag-question").count()) === 0;
   });
   await web.goto(SERVER + "/app/#/settings");
-  await step("website settings show it on", () => web.getByTestId("diag-setting").getByText("On", { exact: true }).waitFor());
+  await step("website settings show it on", () => web.getByTestId("diag-now").getByText("Errors", { exact: true }).waitFor());
   await shot(web, "3-settings-web");
   await local.goto(await launch(need("DG_LOCAL"), "/settings"));
-  await step("local settings show it on", () => local.getByTestId("diag-setting").getByText("On", { exact: true }).waitFor());
+  await step("local settings show it on", () => local.getByTestId("diag-now").getByText("Errors", { exact: true }).waitFor());
   await local.getByText(/Sent from this computer/).click();
   await shot(local, "3-settings-local");
 }

@@ -54,3 +54,89 @@ export const kindWords = of(KINDS);
 export const systemWords = of(SYSTEMS);
 /** A duration as people say it: "400 ms", "12 s", "3 min". */
 export const tookWords = (ms: number) => (ms < 1000 ? `${ms} ms` : ms < 120_000 ? `${Math.round(ms / 100) / 10} s` : `${Math.round(ms / 60_000)} min`);
+
+/** What the detailed level adds, in one place for every page (the command line says the same: cmd/foxsync/diag.go). */
+export const DETAILED_ADDS =
+  "Also every step of syncing and updating when it goes well: how many bookmarks, history entries, settings, add-ons and files were found, left out (and why), uploaded and written, and how long each part took. Still numbers only, never names, addresses or text. It goes back to Errors by itself after 7 days.";
+
+const DETAIL_STEPS: Record<string, string> = {
+  scan: "Read the profile", upload: "Upload", download: "Download", apply: "Write into the browser", push: "Upload finished", pull: "Download finished",
+  first_transfer: "First transfer finished", update_check: "Update: check", update_download: "Update: download", update_place: "Update: put in place",
+  update_restart: "Update: restarted",
+};
+const RESULTS: Record<string, string> = { ok: "worked", nothing: "nothing to do", failed: "did not work" };
+const COUNTED: Record<string, string> = { bookmarks: "bookmarks", history: "history entries", settings: "settings", extensions: "add-ons", files: "other files" };
+const WHY: Record<string, string> = { in_use: "in use", unreadable: "could not be read", excluded: "not synced by the rules", too_large: "too large" };
+const LAYERS: Record<string, string> = { common: "shared with all browsers", native: "this browser only", none: "" };
+export const detailStepWords = of(DETAIL_STEPS);
+export const resultWords = of(RESULTS);
+export const countedWords = of(COUNTED);
+export const whyWords = of(WHY);
+export const layerWords = of(LAYERS);
+
+export type DiagCounts = Partial<Record<"bookmarks" | "history" | "settings" | "extensions" | "files", number>>;
+
+/** One step of the detailed level; a number that is absent is 0. */
+export interface DiagStep {
+  device_id: string;
+  computer: string;
+  account: string;
+  at: number;
+  run: number;
+  seq: number;
+  step: string;
+  result: string;
+  code: string;
+  browser: string;
+  family: string;
+  layer: string;
+  version: string;
+  found?: DiagCounts;
+  left_out?: DiagCounts;
+  uploaded?: DiagCounts;
+  written?: DiagCounts;
+  why?: Partial<Record<"in_use" | "unreadable" | "excluded" | "too_large", number>>;
+  duration_ms?: number;
+  bytes?: number;
+  requests?: number;
+  parallel?: number;
+  read_ms?: number;
+  encrypt_ms?: number;
+  server_ms?: number;
+  transfer_ms?: number;
+  apply_ms?: number;
+}
+
+/** "3 Jan" */
+export const untilWords = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+const list = (o: Partial<Record<string, number>> | undefined, words: (k: string) => string) =>
+  Object.entries(o ?? {})
+    .map(([k, n]) => `${n} ${words(k)}`)
+    .join(", ");
+
+/**
+ * One step as a line of facts. `found` is what the reading of the same sync found: an upload names every one of those
+ * kinds, so that "found 200 bookmarks, uploaded 0" is there to see.
+ */
+export function stepFacts(s: DiagStep, found: DiagCounts | undefined): string[] {
+  const sizes = (b: number) => (b < 1024 * 1024 ? `${Math.round(b / 1024)} KB` : `${Math.round(b / 1024 / 102.4) / 10} MB`);
+  const uploaded =
+    s.step === "upload" ? list({ ...Object.fromEntries(Object.keys(found ?? {}).map((k) => [k, 0])), ...s.uploaded }, countedWords) || "nothing" : "";
+  const times: [string, number | undefined][] = [
+    ["reading and packing", s.read_ms], ["encrypting", s.encrypt_ms], ["waiting for the server", s.server_ms],
+    ["transferring", s.transfer_ms], ["writing", s.apply_ms],
+  ];
+  return [
+    s.found && list(s.found, countedWords) && "found " + list(s.found, countedWords),
+    s.left_out && list(s.left_out, countedWords) && "left out " + list(s.left_out, countedWords),
+    s.why && list(s.why, whyWords) && "why: " + list(s.why, whyWords),
+    uploaded && "uploaded " + uploaded,
+    s.written && list(s.written, countedWords) && "wrote " + list(s.written, countedWords),
+    s.duration_ms ? "took " + tookWords(s.duration_ms) : "",
+    s.bytes ? sizes(s.bytes) : "",
+    s.requests ? `${s.requests} ${s.requests === 1 ? "request" : "requests"}` : "",
+    s.parallel ? `${s.parallel} at once` : "",
+    ...times.filter(([, ms]) => ms).map(([what, ms]) => `${what} ${tookWords(ms!)}`),
+  ].filter(Boolean) as string[];
+}
