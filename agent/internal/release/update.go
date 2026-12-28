@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -253,7 +254,17 @@ func (u *Updater) exe() (string, error) {
 		}
 	}
 	// the window-less copy on Windows (foxsyncw.exe) is made from foxsync.exe: that is the file an update replaces
-	return filepath.EvalSymlinks(platform.ConsoleExeFor(p))
+	p = platform.ConsoleExeFor(p)
+	real, err := filepath.EvalSymlinks(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		// foxsyncw.exe runs on after its partner was taken away (an antivirus program): the update puts the new one there
+		dir, derr := filepath.EvalSymlinks(filepath.Dir(p))
+		if derr != nil {
+			return "", err
+		}
+		return filepath.Join(dir, filepath.Base(p)), nil
+	}
+	return real, err
 }
 
 // Apply installs the release described by the verified manifest m. It refuses a downgrade unless

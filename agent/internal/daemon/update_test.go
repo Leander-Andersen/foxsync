@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -215,4 +216,55 @@ func TestReplacedBinaryRestartsTheDaemon(t *testing.T) {
 	// no restart hook (tests): never acts
 	d2 := New(d.St, Options{Log: log, BinaryReplaced: func() bool { return true }})
 	d2.checkBinary()
+}
+
+// A connection that breaks once must not leave a computer on the old version until tomorrow; a fault that comes back the
+// same way (a bad signature) must not be tried again and again.
+func TestFailedUpdateIsTriedAgain(t *testing.T) {
+	offline := &url.Error{Op: "Get", URL: "https://example.org", Err: errors.New("connection refused")}
+	for _, c := range []struct {
+		name  string
+		err   error
+		again bool
+	}{
+		{"offline", offline, true},
+		{"server fault", errors.New("GET manifest.json: HTTP 503"), true},
+		{"bad signature", errors.New("the signature does not match"), false},
+		{"not found", errors.New("GET manifest.json: HTTP 404"), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, e, _, _ := updDaemon(t, true)
+			calls := 0
+			d.Opt.AutoUpdate = func(context.Context) (bool, string, error) {
+				calls++
+				if calls == 1 {
+					return false, "", c.err
+				}
+				return false, "up to date", nil
+			}
+			d.maybeUpdate(context.Background(), e)
+			d.maybeUpdate(context.Background(), e)
+			if calls != 1 {
+				t.Fatalf("tried again at once: %d calls", calls)
+			}
+			if d.updateRetry.IsZero() == c.again {
+				t.Fatalf("again = %v, want %v", !d.updateRetry.IsZero(), c.again)
+			}
+			if !c.again {
+				return
+			}
+			if w := time.Until(d.updateRetry); w < 9*time.Minute || w > 10*time.Minute {
+				t.Fatalf("waits %v, want 10 minutes", w)
+			}
+			d.updateRetry = time.Now().Add(-time.Second)
+			d.maybeUpdate(context.Background(), e)
+			d.maybeUpdate(context.Background(), e)
+			if calls != 2 || !d.updateRetry.IsZero() || d.updateFails != 0 {
+				t.Fatalf("after a good check: %d calls, retry %v, fails %d", calls, d.updateRetry, d.updateFails)
+			}
+		})
+	}
+	if w, _ := updateRetryWait(offline, 50); w != 3*time.Hour {
+		t.Fatalf("the wait grows to %v, want 3 hours", w)
+	}
 }

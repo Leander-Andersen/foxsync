@@ -319,3 +319,23 @@ func TestTargetMovedBetweenManifestAndSignature(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// An antivirus program took foxsync.exe away while foxsyncw.exe went on running: the next version must still go in.
+func TestUpdateWhenTheProgramFileIsGone(t *testing.T) {
+	u, f, exe, done := setup(t, nil, "0.0.1")
+	defer done()
+	if err := os.Remove(exe); err != nil {
+		t.Fatal(err)
+	}
+	m, err := u.Fetch(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := u.Apply(context.Background(), m, false)
+	if err != nil || !res.Updated {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if got, _ := os.ReadFile(exe); string(got) != string(f.binary) {
+		t.Fatal("the new program is not there")
+	}
+}

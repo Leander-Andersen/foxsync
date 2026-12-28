@@ -130,7 +130,9 @@ type Daemon struct {
 	wallNow        func() int64 // the wall clock in unix nanoseconds; replaced in tests
 	tooOldUntil    time.Time    // 426 agent_too_old: uploads rest until then (cleared by a push that went through)
 	tooOldLogged   bool
-	updateNow      bool // set by setTooOld: the next maybeUpdate checks for an update regardless of the daily stamp
+	updateNow      bool      // set by setTooOld: the next maybeUpdate checks for an update regardless of the daily stamp
+	updateRetry    time.Time // when a check that failed on the way to the server is tried again (zero: only at the daily check)
+	updateFails    int       // how many in a row, for the growing wait
 
 	pushEvery, pollEvery time.Duration // effective intervals (flag > web setting > config > default)
 	cfgAt                time.Time     // last sync-config fetch
@@ -1365,6 +1367,9 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 	if d.updateNow {
 		d.updateNow, due = false, true
 	}
+	if !d.updateRetry.IsZero() && !time.Now().Before(d.updateRetry) {
+		due = true
+	}
 	if !due && turnedOn && d.St.LoadPendingUpdate(d.Opt.Version) != nil {
 		due = true
 	}
@@ -1385,6 +1390,7 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 		d.updateOffLogged = false
 	}
 	_ = os.WriteFile(d.updateStamp(), []byte(fmt.Sprint(time.Now().Unix())+"\n"), 0o600) // before the call: a failing check is not retried every tick
+	d.updateRetry = time.Time{}                                                          // set again below when this one fails on the way to the server
 	uctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	if !eff.On {
@@ -1392,13 +1398,22 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 		return
 	}
 	updated, detail, err := d.Opt.AutoUpdate(uctx)
+	if err == nil {
+		d.updateFails = 0
+	}
 	switch {
 	case err != nil && errors.Is(err, release.ErrPlaceholderKey):
 		d.log("info", "self-update is disabled: the release signing key is not configured in this build")
 		d.Opt.AutoUpdate = nil // nothing can change until a new binary is installed
 	case err != nil:
 		d.diagFailed(diag.StepUpdateInstall, err)
-		d.log("warn", "update check failed", "err", err)
+		if wait, ok := updateRetryWait(err, d.updateFails); ok {
+			d.updateFails++
+			d.updateRetry = time.Now().Add(wait)
+			d.log("warn", "update check failed", "err", err, "again_in", wait.String())
+		} else {
+			d.log("warn", "update check failed", "err", err)
+		}
 	case updated:
 		_ = d.St.SetPendingUpdate(nil)
 		d.log("info", "agent updated; restarting", "detail", detail, "from", d.Opt.Version)
@@ -1410,6 +1425,21 @@ func (d *Daemon) maybeUpdate(ctx context.Context, e *engine.Engine) {
 		_ = d.St.SetPendingUpdate(nil)
 		d.log("info", "update check", "result", detail)
 	}
+}
+
+// updateRetryWait: a check that failed on the way to the server (offline, timeout, a server fault, a cut-off download)
+// is tried again after 10, 30, 60 minutes and then every 3 hours, not only at the next daily check. Everything else
+// (a bad signature, a full disk, a file held by another program) would fail the same way again and waits for that.
+func updateRetryWait(err error, fails int) (time.Duration, bool) {
+	switch diag.Classify(err) {
+	case diag.CodeOffline, diag.CodeTimeout, diag.CodeServerError, diag.CodeBadDownload:
+	default:
+		if !strings.Contains(err.Error(), "HTTP 5") { // a server fault answered to the manifest or a download
+			return 0, false
+		}
+	}
+	steps := []time.Duration{10 * time.Minute, 30 * time.Minute, time.Hour, 3 * time.Hour}
+	return testknob.Millis("FOXSYNC_TEST_UPDATE_RETRY_MS", steps[min(fails, len(steps)-1)]), true
 }
 
 func exeStamp() string {

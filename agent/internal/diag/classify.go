@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net"
 	"net/url"
+	"os"
 	"strings"
 	"syscall"
 
@@ -17,6 +18,8 @@ func Classify(err error) Code {
 	var ae *api.APIError
 	var ue *url.Error
 	var ne net.Error
+	var pe *fs.PathError
+	var le *os.LinkError
 	var blocked interface{ Blocked() bool }
 	if err == nil {
 		return CodeOther
@@ -59,6 +62,11 @@ func Classify(err error) Code {
 		return CodeDiskFull
 	case strings.Contains(s, "download size") || strings.Contains(s, "download sha256") || strings.Contains(s, "download is not"):
 		return CodeBadDownload
+	case !errors.As(err, &ue) && (errors.As(err, &pe) || errors.As(err, &le)): // a system error number is a net.Error too
+		if errors.Is(err, fs.ErrNotExist) {
+			return CodeFileMissing
+		}
+		return CodeOther
 	case errors.As(err, &ue) || errors.As(err, &ne):
 		if errors.As(err, &ne) && ne.Timeout() {
 			return CodeTimeout
