@@ -26,6 +26,7 @@ import m0026 from "../migrations/0026_account_deletion.sql";
 import m0027 from "../migrations/0027_mail_invites.sql";
 import m0028 from "../migrations/0028_audit_index.sql";
 import m0029 from "../migrations/0029_list_connection.sql";
+import m0030 from "../migrations/0030_device_health.sql";
 import { splitSql } from "./sqlsplit";
 
 /**
@@ -69,6 +70,7 @@ export const MIGRATIONS: Migration[] = [
   { name: "0027_mail_invites.sql", sql: m0027 },
   { name: "0028_audit_index.sql", sql: m0028 },
   { name: "0029_list_connection.sql", sql: m0029 },
+  { name: "0030_device_health.sql", sql: m0030 },
 ];
 
 export function statementsOf(m: Migration): string[] {
