@@ -21,23 +21,41 @@ var (
 
 // Send hands the bytes to the server as this computer and returns the number to quote.
 func Send(ctx context.Context, st *state.State, body []byte) (string, error) {
-	cfg, err := st.LoadConfig()
+	c, err := client(st)
 	if err != nil {
 		return "", err
 	}
-	if cfg.Server == "" || cfg.DeviceID == "" {
-		return "", ErrNotConnected
-	}
-	base, err := api.ParseServer(cfg.Server)
-	if err != nil {
-		return "", err
-	}
-	n, err := api.New(base, st.RefreshStoreFor(cfg.Server)).SendReport(ctx, body)
+	n, err := c.SendReport(ctx, body)
 	var ae *api.APIError
 	if errors.As(err, &ae) && ae.Status == 404 {
 		return "", ErrServerOld
 	}
 	return n, err
+}
+
+// client is the server as this computer: it needs no encryption key, a report is not encrypted.
+func client(st *state.State) (*api.Client, error) {
+	cfg, err := st.LoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Server == "" || cfg.DeviceID == "" {
+		return nil, ErrNotConnected
+	}
+	base, err := api.ParseServer(cfg.Server)
+	if err != nil {
+		return nil, err
+	}
+	return api.New(base, st.RefreshStoreFor(cfg.Server)), nil
+}
+
+// Mine is the account's reports and where they stand.
+func Mine(ctx context.Context, st *state.State) ([]api.ReportRow, error) {
+	c, err := client(st)
+	if err != nil {
+		return nil, err
+	}
+	return c.OwnReports(ctx)
 }
 
 // FileName is the name a saved report gets.

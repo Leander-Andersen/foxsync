@@ -60,6 +60,17 @@ func (s *Server) reportRoutes(mux *http.ServeMux) {
 		})
 	})
 
+	// an old server, or none: an empty list
+	mux.HandleFunc("GET /local-api/reports", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		rows, err := report.Mine(ctx, s.St)
+		if err != nil || rows == nil {
+			rows = []api.ReportRow{}
+		}
+		writeJSON(w, 200, map[string]any{"reports": rows})
+	})
+
 	mux.HandleFunc("POST /local-api/report/preview", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Words     string        `json:"words"`

@@ -25,10 +25,18 @@ import { PrivacyLink, PrivacyNotice } from "./views/privacy";
 import { Setup } from "./views/Setup";
 import { Uninstall } from "./views/Uninstall";
 import { Computer } from "./views/Computer";
+import { ReportHost } from "./views/Report";
+import { openReport } from "./reportOpen";
 import { ConnectTo } from "./views/ConnectTo";
 
 export function App({ config }: { config: UiConfig }) {
-  if (config.mode === "local") return <LocalGate config={config} />;
+  if (config.mode === "local")
+    return (
+      <>
+        <LocalGate config={config} />
+        <ReportHost />
+      </>
+    );
   return (
     <LinuxOnlyVersions.Provider value={config.linux_only ?? []}>
       <RemoteGate config={config} />
@@ -251,6 +259,13 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
           {session?.is_admin && <NavLink href="#/admin" id="admin" label="Admin" icon={IconMerge} />}
         </nav>
         <div class="foot">
+          {backend.mode === "local" && (
+            <div>
+              <button type="button" class="btn sm report-open" data-testid="report-menu" onClick={() => openReport()}>
+                Report a problem
+              </button>
+            </div>
+          )}
           <span class="mode">{backend.mode === "local" ? "This computer" : "Web"}</span>
           <div class="small"><PrivacyLink>Privacy</PrivacyLink></div>
           {session && (
@@ -291,6 +306,11 @@ function Shell({ config, status, session, noAccount, reloadSession, onAgain }: {
         <div class="topbar">
           <IconFox /> foxsync <span class="mode right">{backend.mode === "local" ? "This computer" : "Web"}</span>
           {session && <SignOut class="sm" />}
+          {backend.mode === "local" && (
+            <button type="button" class="btn sm" data-testid="report-top" onClick={() => openReport()}>
+              Report a problem
+            </button>
+          )}
         </div>
         <main class="main" id="main">
           {rejected && (

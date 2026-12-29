@@ -58,3 +58,14 @@ func (c *Client) AdminReport(ctx context.Context, number string) (*ReportRow, st
 	}
 	return &out.Report, out.Body, nil
 }
+
+// OwnReports lists the reports of this computer's account and where they stand.
+func (c *Client) OwnReports(ctx context.Context) ([]ReportRow, error) {
+	var out struct {
+		Reports []ReportRow `json:"reports"`
+	}
+	if _, err := c.jsonCall(ctx, "GET", "/api/reports", nil, &out, 200); err != nil {
+		return nil, err
+	}
+	return out.Reports, nil
+}

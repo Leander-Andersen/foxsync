@@ -1,6 +1,7 @@
 package report
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -264,7 +265,7 @@ func Build(in Input) ([]byte, error) {
 	r.Log = logWindow(st.DaemonLogPath(), from, to, cl)
 
 	for {
-		b, err := json.MarshalIndent(&r, "", " ")
+		b, err := readable(&r)
 		if err != nil || len(b) <= MaxBytes {
 			return b, err
 		}
@@ -281,6 +282,16 @@ func Build(in Input) ([]byte, error) {
 			return nil, errors.New("the report is too large")
 		}
 	}
+}
+
+// readable is indented JSON with <, > and & as they are: a person reads it before sending.
+func readable(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", " ")
+	err := enc.Encode(v)
+	return bytes.TrimRight(buf.Bytes(), "\n"), err
 }
 
 func browsers(found []discover.Profile) []Browser {

@@ -19,5 +19,11 @@ func Quick(env *Env) []*Result {
 		r.guarded(GProfiles, func() { r.checkProfiles(ctx, cfg, cfg.Mappings, nil, Options{}) })
 		r.guarded(GSync, func() { r.checkSync(ctx, cfg, cfg.Mappings, nil, Options{}) })
 	}
-	return r.out
+	out := r.out[:0]
+	for _, x := range r.out { // what could not be looked at without the server says nothing
+		if !x.Unchecked {
+			out = append(out, x)
+		}
+	}
+	return out
 }

@@ -127,3 +127,4 @@ free number, its own file and a line here.
 - 119: [The settings map between browsers](design/119-settings-map.md)
 - 120: [Windows: an ordinary program](design/120-windows-ordinary-program.md)
 - 121: [What the server costs](design/121-costs.md)
+- 122: [Report a problem](design/122-report-a-problem.md)

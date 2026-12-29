@@ -5,6 +5,7 @@ import { A, type Add } from "./types";
 
 export function register(add: Add): void {
   add("POST", "/api/reports", "device", (c) => R.submit(c.req, c.env, c.dev, c.url.origin, c.ctx));
+  add("GET", "/api/reports", "device", (c) => R.own(c.env, c.dev.accountId));
   add("GET", "/app/api/reports", "user", (c) => R.own(c.env, c.acc.id));
   add("GET", `${A}/reports`, "admin", (c) => R.list(c.env));
   add("GET", `${A}/reports/:number`, "admin", (c) => R.get(c.env, c.p.number!));
