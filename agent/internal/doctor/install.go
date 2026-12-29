@@ -333,7 +333,7 @@ func (r *run) checkRunning(id, lock, what string, enrolled bool) {
 			msg = what + " synced " + ago(e.Now().Sub(time.UnixMilli(t))) + " ago; whether it runs now cannot be told from here."
 		}
 		r.add(Result{ID: id, Group: GInstall, Status: Warn, Unchecked: true, Message: msg,
-			Fix: "Look in Task Manager for foxsync, or run the doctor.ps1 script, which checks this."})
+			Fix: "Open foxsync, which starts it, or look in Task Manager for foxsync."})
 	}
 }
 

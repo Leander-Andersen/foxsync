@@ -141,7 +141,8 @@ def main():
         newer_file(path, sys.argv[4])
         # wixl puts a custom action named by After/Before somewhere else from one build to the next: fixed places
         for action, condition, at in (("FindProgram", "NOT UPGRADINGPRODUCTCODE", 1398), ("Quit", "NOT UPGRADINGPRODUCTCODE", 1399),
-                                      ("RemoveOwn", 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 3400)):
+                                      ("RemoveOwn", 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 3400),
+                                      ("Resume", 'NOT REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', 6602)):
             query(path, "INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('%s', '%s', %d)"
                   % (action, condition, at))
     else:

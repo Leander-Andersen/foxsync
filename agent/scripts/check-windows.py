@@ -5,11 +5,8 @@
 
 Bundles the current branch (committed changes only), copies it to a Windows test computer reachable by that SSH host
 alias, runs go vet, go build, all Go tests, the Worker tests and one real sync with Firefox and one with Waterfox there,
-and prints a short result. With --lifecycle it instead installs foxsync on that computer's account with install.ps1,
-exercises the scheduled task, an update while the program runs, a rollback and the uninstall, and removes it again
-(scripts/windows/lifecycle.py; it uses that account's real registry and Task Scheduler). With --update-from <ref> it
-installs that older version the same way, lets it update itself, and fails when Microsoft Defender finds anything
-(scripts/windows/update.py): run it before every release. With --setup it runs `foxsync setup --yes` from
+and prints a short result. Install, update and uninstall of the program a person gets are tried by
+scripts/windows/realuse.py (run it before every release). With --setup it runs `foxsync setup --yes` from
 foxsyncw.exe under the name of a downloaded setup program, repairs, and uninstalls, again with Defender watching
 (scripts/windows/setup.py), with the setup window, the registered foxsync:// link and the computer-wide starter. The files are built here as release.sh builds them and signed with a throwaway key made for
 the run; --setup <folder> takes a signed release (dist/agent) instead, as it is. The run is a scheduled task on that computer, so it goes on when the connection drops.
@@ -29,12 +26,8 @@ ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDe
 ap.add_argument("--ssh-config", required=True, help="ssh configuration file that defines the host alias")
 ap.add_argument("--host", required=True, help="host alias of the Windows test computer")
 ap.add_argument("--minutes", type=int, default=20, help="give up waiting after this long (default 20)")
-ap.add_argument("--lifecycle", action="store_true", help="test install, service, update and uninstall instead")
-ap.add_argument("--update-from", metavar="REF", help="test instead that this older version updates itself with Microsoft Defender watching; "
-                "a commit, or the folder of a signed release (dist/agent, where manifest.json is)")
 ap.add_argument("--setup", nargs="?", const="", metavar="DIR", help="test instead foxsync setup with Microsoft Defender watching; "
                 "DIR: the folder of a signed release, without it the files are built here")
-ap.add_argument("--update-to", metavar="REF", default="HEAD", help="the version it updates to (default HEAD)")
 a = ap.parse_args()
 T0 = time.time()
 
@@ -124,13 +117,7 @@ with tempfile.TemporaryDirectory() as tmp:
                   "(Get-ScheduledTask -TaskName foxsync-test-check -ErrorAction SilentlyContinue).State" % REMOTE).strip()
     if busy == "Running":
         die("another check is running on that computer")
-    copy([bundle] + [os.path.join(HERE, "windows", f) for f in ("detach.ps1", "run.py", "e2e.py", "lifecycle.py", "update.py", "setup.py", "dllprobe.py")])
-    if a.update_from and os.path.isdir(a.update_from):
-        for name, d in (("old", a.update_from), ("new", a.update_to)):
-            v = json.load(open(os.path.join(d, "manifest.json")))["version"]
-            remote("New-Item -ItemType Directory -Force %s\\%s | Out-Null" % (REMOTE, name))
-            copy([os.path.join(d, "manifest.json"), os.path.join(d, "manifest.json.sig")] +
-                 [os.path.join(d, v, f) for f in ("foxsync-windows-amd64.exe", "foxsyncw-windows-amd64.exe")], "/" + name)
+    copy([bundle] + [os.path.join(HERE, "windows", f) for f in ("detach.ps1", "run.py", "e2e.py", "lifecycle.py", "setup.py", "dllprobe.py")])
     if a.setup is not None:
         names = ["manifest.json", "manifest.json.sig", "foxsync-windows-amd64.exe", "foxsyncw-windows-amd64.exe"]
         remote("Remove-Item -Recurse -Force %s\\setup -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force %s\\setup | Out-Null" % (REMOTE, REMOTE))
@@ -144,16 +131,7 @@ with tempfile.TemporaryDirectory() as tmp:
             copy([os.path.join(built, n) for n in names + ["sign.pem"]], "/setup")
 
 # run.py is started by a small script so that detach.ps1 can stay general
-mode = "--lifecycle" if a.lifecycle else r"--setup %s\setup" % REMOTE if a.setup is not None else ""
-if a.update_from and os.path.isdir(a.update_from):
-    if not os.path.isdir(a.update_to):
-        die("--update-to must be the folder of a signed release too")
-    mode = r"--update %s\old %s\new" % (REMOTE, REMOTE)
-elif a.update_from:
-    commits = [local("git", "rev-parse", r + "^{commit}") for r in (a.update_from, a.update_to)]
-    for c in commits:
-        local("git", "merge-base", "--is-ancestor", c, "HEAD")   # the bundle holds this branch only
-    mode = "--update " + " ".join(commits)
+mode = r"--setup %s\setup" % REMOTE if a.setup is not None else ""
 start = ("Set-Content %s\\start.ps1 \"& 'C:\\Program Files\\Python313\\python.exe' -I '%s\\run.py' '%s\\check.bundle' '%s' %s; "
          "exit `$LASTEXITCODE\"; %s -Script %s\\start.ps1") % (REMOTE, REMOTE, REMOTE, branch, mode, detach, REMOTE)
 remote(start)
@@ -169,4 +147,4 @@ body, _, end = out.rpartition("== check ended with exit ")
 print(body.strip())
 print("total %.0fs" % (time.time() - T0))
 code = end.split()[0]
-sys.exit(0 if code == "0" else 1 if "FAILED" in body or "== lifecycle:" in body else 2)
+sys.exit(0 if code == "0" else 1 if "FAILED" in body or "== setup:" in body else 2)

@@ -1,8 +1,6 @@
-"""Install, background service, update and uninstall on a real Windows account, against a local Worker and a throwaway
-signing key. Run by check-windows.py --lifecycle (after the normal checks have prepared the code copy).
-
-It does NOT set FOXSYNC_HOME: the installer, the Run key, PATH and the scheduled task are those of the account that runs
-it. Use an account made for testing. It refuses to start when that account already has foxsync, and removes what it made.
+"""What the Windows runs on a real account share (msi.py, setup.py): a local Worker, a throwaway signing key, builds and
+publishing, and looking at what Microsoft Defender found. Install, update and uninstall of the program a person gets are
+tried by realuse.py.
 """
 import base64, hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request, winreg
 
@@ -283,148 +281,6 @@ def cleanup(worker, before_path):
         (os.path.exists(DIR), os.path.exists(DATA), os.path.exists(LNK), reg(RUNKEY, "foxsync tray"), task_xml(), running())))
 
 
-def main():
-    before_path = reg("Environment", "Path")
-    if not account_is_free():
-        return
-    worker = None
-    try:
-        new_key()
-        v1, v2, v3, v4 = (build("0.90.%d" % n) for n in range(4))
-        worker, state, pub = start_worker()
-        if not check("local Worker up", until(90, up) is not None):
-            return
-
-        print("== installer", flush=True)
-        publish("0.90.0", v1, state, tamper=True)
-        rc, o = install()
-        check("a badly signed release is not served, install.ps1 stops", "refusing to install" in o and not os.path.exists(EXE), o)
-        publish("0.90.0", v1, state, wrong_sha="foxsyncw-windows-amd64.exe")
-        rc, o = install()
-        check("install.ps1 stops on a wrong checksum, nothing installed", "checksum mismatch" in o and not os.path.exists(EXE), o)
-        publish("0.90.0", v1, state)
-        # the installer's own signature check: the served script with another key in it
-        rc, o = sh([OPENSSL, "genpkey", "-algorithm", "ed25519", "-out", RUN + r"\other.pem"])
-        rc, o = sh([OPENSSL, "pkey", "-in", RUN + r"\other.pem", "-pubout"])
-        other = "".join(l for l in o.split() if not l.startswith("-") and l not in ("BEGIN", "PUBLIC", "KEY-----", "END"))
-        rc, o = ps("$s = (irm %s/install.ps1); $s -replace '%s', '%s' | iex" % (SERVER, re.escape(pub), other), 300)
-        check("install.ps1 stops when the signature does not match its key", "INVALID" in o and not os.path.exists(EXE), o)
-        rc, o = install()
-        print("    " + o.strip().replace("\n", "\n    "), flush=True)
-        check("install.ps1 installs both programs", version() == "0.90.0" and os.path.exists(GUI), o)
-        path = reg("Environment", "Path")
-        check("PATH has the folder", path is not None and DIR.lower() in path[0].lower(), path)
-        check("PATH keeps its registry type", before_path is None or path[1] == before_path[1], (before_path, path))
-        run = reg(RUNKEY, "foxsync tray")
-        check("Run key starts foxsyncw.exe tray", run is not None and "foxsyncw.exe" in run[0] and run[0].endswith("tray"), run)
-        xml = task_xml()
-        check("scheduled task registered for foxsyncw.exe daemon", xml is not None and "foxsyncw.exe" in xml and "daemon" in xml, xml)
-        check("Start Menu shortcut", os.path.exists(LNK))
-        rc, o = install()
-        check("a second install.ps1 run works, old programs kept as .prev", rc == 0 and os.path.exists(EXE + ".prev"), o)
-        doctor("after install")
-
-        print("== enrol", flush=True)
-        enrol()
-        token = next((d + r"\refresh_token" for d in (DIR, DATA) if os.path.exists(d + r"\refresh_token")), None)
-        if check("token file found", token is not None):
-            rc, o = sh(["icacls", token])
-            print("    " + o.strip().replace("\n", "\n    "), flush=True)
-            sddl = ps("(Get-Acl -LiteralPath '%s').Sddl" % token)[1]
-            check("token file: no access for Users, Everyone or Authenticated Users",
-                  not re.search(r";;;(WD|BU|AU)\)", sddl), sddl)
-
-        print("== background service (scheduled task)", flush=True)
-        rc, o = sh(["schtasks", "/Run", "/TN", task_name()])
-        got = until(8, daemons)
-        note("task as installed (InteractiveToken), account not logged on at a desktop: schtasks /Run exit %d, daemon %s"
-             % (rc, "started" if got else "NOT started"))
-        rc, o = sh([EXE, "install-service"])
-        note("install-service says: " + " | ".join(l.strip() for l in o.splitlines()))
-        rc, o = start_task(task_name())
-        first = until(30, daemons)
-        check("the task starts the daemon (test copy of the task with S4U logon)", len(first) == 1, o + str(running()))
-        sh(["schtasks", "/Run", "/TN", task_name()])
-        time.sleep(5)
-        check("a second /Run starts no second daemon", len(daemons()) == 1, running())
-        sh(["schtasks", "/End", "/TN", task_name()])
-        check("/End stops the daemon", until(30, lambda: not daemons()), running())
-        sh(["schtasks", "/Run", "/TN", task_name()])
-        check("the task starts it again", len(until(30, daemons)) == 1, running())
-        doctor("with the service running")
-
-        print("== update while the daemon runs", flush=True)
-        publish("0.90.1", v2, state)
-        rc, o = sh([EXE, "update", "--check"])
-        check("update --check offers 0.90.1", "0.90.1" in o, o)
-        old = [d[0] for d in daemons()]
-        rc, o = sh([EXE, "update"])
-        print("    " + o.strip().replace("\n", "\n    "), flush=True)
-        check("update to 0.90.1 while the daemon runs", rc == 0 and version() == "0.90.1", o)
-        check("foxsyncw.exe replaced too", sha(GUI) == sha(v2["foxsyncw-windows-amd64.exe"]))
-        check("both .prev files hold 0.90.0", sha(EXE + ".prev") == sha(v1["foxsync-windows-amd64.exe"])
-              and sha(GUI + ".prev") == sha(v1["foxsyncw-windows-amd64.exe"]))
-        new = until(90, lambda: [d for d in daemons() if d[0] not in old] if not any(d[0] in old for d in daemons()) else None)
-        check("the daemon restarted itself on the new program, one daemon", bool(new) and len(daemons()) == 1, running())
-        doctor("after update")
-
-        publish("0.90.2", v3, state, wrong_sha="foxsyncw-windows-amd64.exe")
-        rc, o = sh([EXE, "update"])
-        check("a broken second download changes neither program",
-              rc != 0 and sha(EXE) == sha(v2["foxsync-windows-amd64.exe"]) and sha(GUI) == sha(v2["foxsyncw-windows-amd64.exe"]), o)
-        rc, o = sh([EXE, "update", "--rollback"])
-        check("update --rollback restores both programs", rc == 0 and version() == "0.90.0"
-              and sha(GUI) == sha(v1["foxsyncw-windows-amd64.exe"]), o)
-        doctor("after rollback")
-
-        print("== uninstall after a self-update", flush=True)
-        # the daemon that restarts itself after an update is no longer the task's: ending the task would not reach it
-        publish("0.90.3", v4, state)   # newer than the broken 0.90.2: the server's target is the newest
-        old = [d[0] for d in daemons()]
-        rc, o = sh([EXE, "update"])
-        check("update again, daemon running", rc == 0 and version() == "0.90.3", o)
-        check("the update message has no Linux words", not re.search(r"cron|autostart|systemd|daemon", o, re.I), o)
-        check("the daemon restarted itself", bool(until(90, lambda: daemons() and not any(d[0] in old for d in daemons()))), running())
-        sh(["schtasks", "/End", "/TN", task_name()])
-        time.sleep(3)
-        had = [d[0] for d in daemons()]
-        check("the restarted daemon is outside the task (/End does not reach it)", len(had) == 1, running())
-        log = DIR + r"\daemon.log"
-        began = time.time()
-        rc, o = sh([EXE, "uninstall-service"])
-        print("    " + o.strip().replace("\n", "\n    "), flush=True)
-        note("uninstall-service took %.1fs" % (time.time() - began))
-        check("uninstall-service", rc == 0 and "stopped the background sync" in o, o)
-        check("uninstall output has no Linux words", not re.search(r"cron|autostart|systemd|daemon", o, re.I), o)
-        check("task removed", task_xml() is None)
-        check("Run key removed", reg(RUNKEY, "foxsync tray") is None)
-        check("uninstall-service stops the running daemon", not daemons(), "still running: %s (before: %s)" % (daemons(), had))
-        tail = open(log, errors="replace").read().splitlines()[-3:]
-        check("it left in an orderly way, not ended", any("asked to" in l for l in tail), tail)
-        rc, o = sh([EXE, "install-service"])
-        print("    " + o.strip().replace("\n", "\n    "), flush=True)
-        check("install-service without a desktop sign-in does not say started", "and started" not in o and "next sign-in" in o, o)
-        sh([EXE, "uninstall-service"])
-        subprocess.Popen([GUI, "daemon"], env=ENV)
-        until(20, daemons)
-        rc, o = doctor("with a daemon and no service")
-        check("doctor names a background sync without a service", "no service is installed" in o, o)
-        rc, o = sh([EXE, "uninstall-service"])
-        check("uninstall-service stops it although there was no task", "stopped the background sync" in o and not daemons(), o)
-        rc, o = doctor("after uninstall")
-        left = [x for x, there in (
-            ("program folder: " + ", ".join(sorted(os.listdir(DIR))) if os.path.exists(DIR) else "", os.path.exists(DIR)),
-            ("settings/state folder %APPDATA%\\foxsync: " + ", ".join(sorted(os.listdir(DATA))) if os.path.exists(DATA) else "",
-             os.path.exists(DATA)),
-            ("Start Menu shortcut", os.path.exists(LNK)),
-            ("PATH entry", DIR.lower() in (reg("Environment", "Path") or ("",))[0].lower()),
-            ("running: %s" % running(), running())) if there]
-        for x in left:
-            note("left behind: " + x)
-    finally:
-        cleanup(worker, before_path)
-
-
 def finish(what, run):
     try:
         run()
@@ -432,9 +288,5 @@ def finish(what, run):
         import traceback
         traceback.print_exc()
         results.append(False)
-    print("== lifecycle: %s%d passed, %d failed, run dir %s" % (what, sum(results), len(results) - sum(results), RUN))
+    print("== setup: %s%d passed, %d failed, run dir %s" % (what, sum(results), len(results) - sum(results), RUN))
     sys.exit(0 if results and all(results) else 1)
-
-
-if __name__ == "__main__":
-    finish("", main)

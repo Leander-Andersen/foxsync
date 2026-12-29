@@ -171,6 +171,7 @@ def check_user_msi(msi, programs, version, tmp):
     need(prop.get("ProductCode") == "{%s}" % n["USERPRODUCTCODE"], "user msi: the product code is not the one of this version")
     need(prop.get("ALLUSERS", "") == "", "user msi: installs for all users")
     need(prop.get("REBOOT") == "ReallySuppress", "user msi: a restart is not suppressed")
+    need(prop.get("MSIRESTARTMANAGERCONTROL") == "Disable", "user msi: a quiet install over a running older version gives up")
     need("SERVER" in prop.get("SecureCustomProperties", "").split(";") and "SERVER" not in prop, "user msi: SERVER")
     summary = run("msiinfo", "suminfo", msi)
     need("Template: x64;1033" in summary, "user msi: not a 64-bit package")
@@ -184,9 +185,10 @@ def check_user_msi(msi, programs, version, tmp):
         ("FindProgram", "51", "FOXSYNCPROGRAM", "[LocalAppDataFolder]foxsync\\foxsyncw.exe"),
         ("KeepServer", "51", "SERVER", "[SAVEDSERVER]"),
         ("OpenFoxsync", "210", "foxsyncw.exe", 'welcome "[OriginalDatabase]"'),
-        ("Quit", "114", "FOXSYNCPROGRAM", "quit"),
+        ("Quit", "114", "FOXSYNCPROGRAM", "quit --for-install"),
         ("RemoveOwn", "3154", "foxsyncw.exe", "msi-remove"),
         ("RepairOwn", "210", "foxsyncw.exe", "repair"),
+        ("Resume", "210", "foxsyncw.exe", "msi-resume"),
     ], f"user msi: custom actions are {actions}")
     seq = {r["Action"]: (int(r["Sequence"]), r["Condition"]) for r in rows(msi, "InstallExecuteSequence")}
     for name in ("Quit", "FindProgram"):
@@ -194,6 +196,7 @@ def check_user_msi(msi, programs, version, tmp):
              f"user msi: {name} comes after the check for files in use")
     need(seq.get("InstallInitialize", (1 << 30, ""))[0] < seq.get("RemoveOwn", (0, ""))[0] < seq.get("RemoveFiles", (0, ""))[0]
          and seq.get("RemoveOwn", (0, ""))[1] == 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE', "user msi: when foxsync is asked to tidy up")
+    need(seq.get("Resume", (0, ""))[0] > seq.get("InstallFinalize", (1 << 30, ""))[0], "user msi: foxsync is started again before the install is done")
     need(not [r for r in rows(msi, "Binary")], "user msi: it carries a Binary stream (code that could run)")
     for t in ("ServiceInstall", "ServiceControl", "Environment", "IniFile"):
         need(not rows(msi, t), f"user msi: the table {t} is not empty")

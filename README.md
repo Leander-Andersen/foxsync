@@ -35,11 +35,11 @@ conflicts. It changes nothing. Exit status 0: everything is fine, 1: warnings on
 `foxsync doctor --json` prints the same as machine-readable JSON (schema in docs/DESIGN.md section 60);
 `--profile <name>` looks at one profile.
 
-For help with a computer where foxsync does not behave, one line also looks at what the program cannot see itself (every
+For help with a Linux computer where foxsync does not behave, one line also looks at what the program cannot see itself (every
 copy of foxsync on PATH, what is running and how it was started, what starts it at login, the installed browsers) and
 writes a report file to paste.
 
-The website of your server shows the line to run (`/doctor.sh` for Linux, `/doctor.ps1` for Windows).
+The line is your server's `/doctor.sh`. On Windows, run the installed program's own check instead: `%LOCALAPPDATA%\foxsync\foxsync.exe doctor`.
 
 ## Diagnostics
 

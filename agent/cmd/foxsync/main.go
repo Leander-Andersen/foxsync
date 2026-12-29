@@ -469,7 +469,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 	case "tray":
 		return cmdTray(ctx, st, rest, errw)
 	case "quit":
-		return cmdQuit(st)
+		return cmdQuit(st, rest...)
+	case "msi-resume":
+		return cmdMSIResume(st, errw)
 	case "msi-remove":
 		return cmdMSIRemove(st, out)
 	case "welcome":
