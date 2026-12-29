@@ -135,15 +135,30 @@ function Readable({ body }: { body: string }) {
   const simple: Doc = {};
   const blocks: [string, unknown][] = [];
   for (const [k, v] of Object.entries(doc)) {
-    if (k === "format" || k === "log") continue;
+    if (k === "format" || k === "log" || k === "doctor") continue;
     if (v !== null && typeof v === "object") blocks.push([k, v]);
     else simple[k] = v;
   }
   const log = Array.isArray(doc.log) ? doc.log.map(text) : [];
+  // of the doctor's checks the ones that found something are shown; the rest is a number (all of it is in the download)
+  const checks = Array.isArray(doc.doctor) ? (doc.doctor as Doc[]) : [];
+  const found = checks.filter((c) => c.status !== "PASS");
+  const fine = checks.length - found.length;
   return (
     <>
       <section class="card pad report-part">
         <Pairs of={simple} />
+      </section>
+      <section class="card pad report-part" aria-label="Checks">
+        <h2>What its checks found</h2>
+        {found.map((x, i) => (
+          <Pairs key={i} of={x} />
+        ))}
+        <p class="muted small">{found.length ? `${fine} other checks were fine.` : checks.length ? `Nothing: all ${fine} checks were fine.` : "The checks did not run."}</p>
+      </section>
+      <section class="card pad report-part" aria-label="Log">
+        <h2>Log around that time</h2>
+        {log.length ? <pre class="report-text report-log">{log.join("\n")}</pre> : <p class="muted">No lines in that time.</p>}
       </section>
       {blocks
         .filter(([, v]) => !Array.isArray(v) || v.length > 0)
@@ -153,10 +168,6 @@ function Readable({ body }: { body: string }) {
             {Array.isArray(v) ? v.map((x, i) => <Pairs key={i} of={x && typeof x === "object" ? (x as Doc) : { value: x }} />) : <Pairs of={v as Doc} />}
           </section>
         ))}
-      <section class="card pad report-part" aria-label="Log">
-        <h2>Log around that time</h2>
-        {log.length ? <pre class="report-text report-log">{log.join("\n")}</pre> : <p class="muted">No lines in that time.</p>}
-      </section>
     </>
   );
 }
@@ -175,7 +186,7 @@ export function ReportPage({ number }: { number: string }) {
   };
   return (
     <>
-      <PageHead title={`Report ${number}`} crumbs={[{ label: "Problem reports", href: "#/admin/reports" }]} />
+      <PageHead title={`Report ${number}`} crumbs={[{ label: "Problem reports", href: "#/admin/reports" }, { label: number }]} />
       {one.error && <ErrorBox error={one.error} />}
       {!r ? (
         !one.error && <Loading />
