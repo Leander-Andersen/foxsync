@@ -422,19 +422,31 @@ def old_updates(box, lin):
         box.look("update from 0.13.0-b.3, task " + state)
         box.run("quit")
         box.stop_all()
-    # the new MSI installed quietly over an old install whose background sync runs (that one has no `quit`)
-    ran(lin, "hold the old version where it is", "update-target", "--set", OLD)
+
+
+def old_msi(box, lin, built):
+    """The new MSI installed quietly over a running 0.13.0-b.3 (installed by its script: no MSI entry, no `quit`)."""
+    publish(OLD, built[OLD])
+    box.run("quit")
+    box.msiexec("/x", box.msis[NEWER])
+    box.msiexec("/x", box.msis[NEW])
+    box.task("delete")
+    box.stop_all()
+    box.fresh_state("before-old-msi")
     box.put_programs(box.exes[OLD])
+    ran(lin, "hold the old version where it is", "update-target", "--set", OLD)
+    box.enroll(SERVER, "Older", box.key)
+    ran(box, "0.13.0-b.3 before the MSI: link", "link", "firefox-main", "--to", box.lid)
     box.run("install-service")
     box.task("enable")
     box.spawn("daemon")
-    time.sleep(8)
+    time.sleep(10)
     was, pids = box.version(), sorted(p for _, p in box.procs())
-    rc = box.msiexec("/i", box.msis[NEWER])
+    rc = box.msiexec("/i", box.msis[NEW])
     time.sleep(90)
     now = sorted(p for _, p in box.procs())
     check("quiet MSI over a running 0.13.0-b.3: installed, and the background sync is the new one",
-          OLD in was and rc in (0, 3010) and NEWER in box.version() and now and not set(now) & set(pids),
+          OLD in was and pids and rc in (0, 3010) and NEW in box.version() and now and not set(now) & set(pids),
           "was %s; rc=%s; now %s; processes %s -> %s; startup %s" % (was, rc, box.version(), pids, now, box.startup()))
     box.look("quiet MSI over the old version")
     box.run("quit")
@@ -480,7 +492,7 @@ def main():
         lin = realbox.Computer(linhome, built[NEW] + "/foxsync-linux-amd64", {"firefox": [shutil.which("firefox")], "waterfox": [A.waterfox]},
                                extra={"HOME": linhome + "/h", "FOXSYNC_TEST": "1", "FOXSYNC_TEST_KEY_POLL_MS": "300", "FOXSYNC_TEST_ENROLL_POLL_MS": "300"})
         parts = A.parts.split(",")
-        if not {"main", "update"} & set(parts):
+        if not {"main", "update", "oldmsi"} & set(parts):
             chromium_part(box, built)
             raise Done()
         box.prepare()
@@ -502,6 +514,8 @@ def main():
         if "update" in parts:
             updates(box, lin, built)
             old_updates(box, lin)
+        if {"update", "oldmsi"} & set(parts):
+            old_msi(box, lin, built)
         if "chromium" in parts:
             box.run("quit")
             chromium_part(box, built)
@@ -512,7 +526,7 @@ def main():
     except Exception as e:
         row("the run broke off", "DOES NOT", "%s\n%s" % (e, traceback.format_exc()[-1500:]))
     finally:
-        if box and not stop and {"main", "update"} & set(A.parts.split(",")):
+        if box and not stop and {"main", "update", "oldmsi"} & set(A.parts.split(",")):
             try:
                 box.run("quit")
                 box.msiexec("/x", box.msis[NEW])

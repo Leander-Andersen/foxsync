@@ -405,10 +405,10 @@ class Computer:
             subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
         return self.procs()
 
-    def fresh_state(self):
+    def fresh_state(self, name="main"):
         """Puts foxsync's settings and state aside, for a computer as an older version found it."""
         os.makedirs(self.aside, exist_ok=True)
-        for n, p in [("settings-main", os.path.join(os.environ["APPDATA"], "foxsync")), ("state-main", self.dir)]:
+        for n, p in [("settings-" + name, os.path.join(os.environ["APPDATA"], "foxsync")), ("state-" + name, self.dir)]:
             if os.path.exists(p):
                 os.replace(p, os.path.join(self.aside, n))
         return True
