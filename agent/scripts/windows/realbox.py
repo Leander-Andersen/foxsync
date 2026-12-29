@@ -269,6 +269,10 @@ class Computer:
         return b.cmd("Network.setCookie", {"name": "signin", "value": "made-up", "domain": "example.org", "path": "/",
                                           "expires": time.time() + 86400 * 30}, s)["success"]
 
+    def chrome_wait(self, b, seconds):
+        time.sleep(seconds)   # the browser writes its cookies to disk about every half minute
+        return True
+
     def chrome_cookie_get(self, b):
         s = b.page("about:blank")
         return [c["value"] for c in b.cmd("Network.getCookies", {"urls": ["https://example.org/"]}, s)["cookies"]]

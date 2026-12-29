@@ -83,7 +83,7 @@ def one(R, box, programs, fs, name, exe, windir, lindir, key):
         profile = udd
     box.chrome(exe, udd, [["bm_add", [["Work", "Example åø", "https://example.org/a"], [None, "Docs", "https://example.org/docs"], ["other", "Other", "https://example.net/"]]]])
     got = box.chrome(exe, udd, [["setpref", SHOW, True], ["setpref", TRACK, True], ["setpref", HOME_BUTTON, True],
-                                ["visit", S + "/policy?w1"], ["cookie_set"]])
+                                ["visit", S + "/policy?w1"], ["cookie_set"], ["wait", 35]])
     box.set_pref(profile, DOWNLOADS, r"C:\Users\devbox\made-up-downloads")
     # what the browser itself keeps over a restart, before foxsync has seen the profile
     kept = box.chrome(exe, udd, [["cookie_get"]])[0] == ["made-up"]
