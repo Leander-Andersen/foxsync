@@ -1612,6 +1612,11 @@
     {
       "match": "pref:*on_restart*",
       "target": "exclude"
+    },
+    {
+      "match": "pref:ntp.background_image.darkIcons",
+      "target": "exclude",
+      "comment": "Edge works it out from the picture, changes by itself"
     }
   ]
 }
