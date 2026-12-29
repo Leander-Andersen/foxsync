@@ -19,6 +19,7 @@ func Carry(man, base *snapshot.Manifest, now int64) {
 		man.Prefs = maps.Clone(man.Prefs) // shared with the staged copy
 	}
 	seedPrefs(man, base)
+	carryRetired(man, base)
 	man.Decided = append([]snapshot.ConflictEntry(nil), base.Decided...)
 	// a fast-forward push also heals an old head: entries the owner decided and twins do not stay open
 	man.Conflicts = dropSkipped(DropDecided(base.Conflicts, base.Decided), man)
@@ -65,6 +66,22 @@ func seedPrefs(out *snapshot.Manifest, from ...*snapshot.Manifest) {
 				}
 				out.Prefs[name] = v
 			}
+		}
+	}
+}
+
+// carryRetired keeps what is stored of a Firefox setting that no longer travels: no computer takes it (its rules
+// exclude it, so its own value stays), and one with older rules does not lose its value to a removal.
+func carryRetired(man, base *snapshot.Manifest) {
+	if man.SkipPref == nil { // not a Firefox-family layer staged here
+		return
+	}
+	for name, v := range base.Prefs {
+		if _, has := man.Prefs[name]; !has && policy.RetiredPref(name) {
+			if man.Prefs == nil {
+				man.Prefs = map[string]any{}
+			}
+			man.Prefs[name] = v
 		}
 	}
 }

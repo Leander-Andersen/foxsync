@@ -71,7 +71,7 @@ export function parseEvent(v: unknown, now: number): Event | null {
 export const DETAIL_STEPS = ["scan", "upload", "download", "apply", "push", "pull", "first_transfer", "update_check", "update_download", "update_place", "update_restart"];
 export const RESULTS = ["ok", "nothing", "failed"];
 export const FAMILIES = ["none", "firefox", "chromium"];
-export const LAYERS = ["none", "common", "native"];
+export const LAYERS = ["none", "common", "native", "mapped"];
 export const KIND_COUNTS = ["bookmarks", "history", "settings", "extensions", "files"];
 export const WHY = ["in_use", "unreadable", "excluded", "too_large"];
 /** The numbers of a step beside its counts, with the most each may be. */

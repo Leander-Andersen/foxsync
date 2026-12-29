@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,7 +33,7 @@ func ValidULID(s string) bool   { return ulidRE.MatchString(s) }
 func ValidBlobID(s string) bool { return hex64RE.MatchString(s) }
 
 // Layers known to the server.
-var Layers = []string{"common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx"}
+var Layers = []string{"common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx", "mapped"}
 
 var confirmRE = regexp.MustCompile(`^\d{1,15}\.(\d{1,15}|\*)$`)
 
@@ -207,9 +208,10 @@ type RefreshStore interface {
 }
 
 type Client struct {
-	Base  *url.URL
-	HTTP  *http.Client
-	Store RefreshStore
+	noMapped atomic.Int64 // when the server last refused the mapped layer
+	Base     *url.URL
+	HTTP     *http.Client
+	Store    RefreshStore
 
 	mu        sync.Mutex
 	access    string
@@ -704,11 +706,28 @@ func (c *Client) CreateProfile(ctx context.Context, name, keyID, family string) 
 	return &p, nil
 }
 
+const mappedLayer = "mapped"
+
+// KnowsMapped says whether the server takes the mapped layer, as far as this client has heard in the last hour.
+func (c *Client) KnowsMapped() bool {
+	t := c.noMapped.Load()
+	return t == 0 || time.Since(time.Unix(0, t)) > time.Hour
+}
+
 func (c *Client) Head(ctx context.Context, pid, layer string) (string, error) {
 	var out struct {
 		Head *string `json:"head"`
 	}
+	// A server from before the mapped layer refuses it. That is no fault: it is asked again an hour later.
+	if layer == mappedLayer && !c.KnowsMapped() {
+		return "", nil
+	}
 	if _, err := c.jsonCall(ctx, "GET", "/api/profiles/"+pid+"/layers/"+layer+"/head", nil, &out, 200); err != nil {
+		var ae *APIError
+		if layer == mappedLayer && errors.As(err, &ae) && ae.Code == "invalid_layer" {
+			c.noMapped.Store(time.Now().UnixNano())
+			return "", nil
+		}
 		return "", err
 	}
 	if out.Head == nil {

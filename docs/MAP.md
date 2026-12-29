@@ -42,6 +42,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | Windows: MSI for one person, starting at sign-in, the icon | `packaging/windows/foxsync-user.wxs`, `internal/service/startup*.go`, `cmd/foxsync/{msi,visible}.go`, `ui/src/views/SignIn.tsx` | 120 |
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
 | which Chromium settings travel (block list, layers) | `policy/chromium_block.go`, `policy/chromium_names.txt`, `pref:` rules | 118 |
+| settings map between browsers (translations, `mapped` layer) | `policy/settings_map.json`, `snapshot/mapped.go`, `scripts/settingsmap/` | 119 |
 | extensions from a store that install themselves | `engine/store.go`, `snapshot/store.go`, `state/store.go` | 112 |
 | zoom and site permissions (Chrome family) | `snapshot/sites.go` | 116 |
 | history of other browsers | `engine/historyother.go`, `chromium/history_import.go`, `state/historyother.go` | 115 |

@@ -9,7 +9,7 @@ import { dayName, partsAt, timeOfDay, versions, type LayerPages, type Version } 
 import { HoldDialog } from "./HoldDialog";
 
 const when = (ms: number) => `${dayName(ms).replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase())} at ${timeOfDay(ms)}`;
-const partName = (l: Layer) => (l === "common" ? "Shared by all browsers" : "Only " + familyName(l));
+const partName = (l: Layer) => (l === "common" ? "Shared by all browsers" : l === "mapped" ? "Shared by some browsers" : "Only " + familyName(l));
 
 export function Versions({ p, onLook }: { p: ProfileInfo; onLook: (layer: Layer, snapshot: string) => void }) {
   const layers = LAYERS.filter((l) => p.layers[l]?.head);

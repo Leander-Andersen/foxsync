@@ -1,0 +1,910 @@
+{
+ "translations": [
+  {
+   "shared": "vertical_tabs.enabled",
+   "what": "Tabs at the side",
+   "local": {
+    "brave": "brave.tabs.vertical_tabs_enabled",
+    "opera": "opera.vertical_tabs.enabled",
+    "operagx": "opera.vertical_tabs.enabled"
+   }
+  },
+  {
+   "shared": "omnibox.prevent_url_elisions",
+   "what": "Always show the full address",
+   "local": {
+    "opera": "ui.show_full_url",
+    "operagx": "ui.show_full_url",
+    "vivaldi": "vivaldi.address_bar.show_full_url"
+   }
+  },
+  {
+   "shared": "browser.ctrl_tab_mru",
+   "what": "Ctrl+Tab goes through tabs in the order last used",
+   "local": {
+    "opera": "ui.tab_cycling.in_activation_order",
+    "operagx": "ui.tab_cycling.in_activation_order",
+    "vivaldi": "vivaldi.tabs.cycle_by_recent_order"
+   }
+  }
+ ],
+ "mapped": {
+  "Keybindings.Settings.AdvancedEnabled": [
+   "opera",
+   "operagx"
+  ],
+  "adblocker.acceptable_ads.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "adblocker.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "adblocker.lists": [
+   "opera",
+   "operagx"
+  ],
+  "adblocker.trackers.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "babe.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "bookmarks.partners.receiving_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "browser.advanced_settings_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "browser.confirm_to_quit_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "browser.fraud_protection_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "browser.guest_tabs": [
+   "opera",
+   "operagx"
+  ],
+  "browser_connector.install_source": [
+   "opera",
+   "operagx"
+  ],
+  "browser_sidebar.panel_enabled.bookmarks": [
+   "opera",
+   "operagx"
+  ],
+  "clipboard_hijack_guard.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "clipboard_injection_guard.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "continue_on_mixed.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "continue_on_mixed.similar_products_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "continue_on_mixed.special_deals_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "continue_shopping.amazon_folded": [
+   "opera",
+   "operagx"
+  ],
+  "continue_shopping.amazon_section_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "continue_shopping.amazon_visibility_state": [
+   "opera",
+   "operagx"
+  ],
+  "continue_shopping.booking_folded": [
+   "opera",
+   "operagx"
+  ],
+  "continue_shopping.booking_section_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "continue_shopping.booking_visibility_state": [
+   "opera",
+   "operagx"
+  ],
+  "crypto_corner.disabled_sections": [
+   "opera",
+   "operagx"
+  ],
+  "crypto_corner.favourite_coins": [
+   "opera",
+   "operagx"
+  ],
+  "dropdown.cities.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "dropdown.promotedSuggestions.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "dropdown.recent_search.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "dropdown.recently_closed.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "dropdown.top_site.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "earlybird.flags": [
+   "opera",
+   "operagx"
+  ],
+  "earlybird.localstate.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "easy_share.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "gpu_shader_css_filters.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "gx.audio_visualiser": [
+   "opera",
+   "operagx"
+  ],
+  "gx.background_music_auto_mute": [
+   "opera",
+   "operagx"
+  ],
+  "gx.background_music_muted": [
+   "opera",
+   "operagx"
+  ],
+  "gx.background_music_set": [
+   "opera",
+   "operagx"
+  ],
+  "gx.background_music_set_2": [
+   "opera",
+   "operagx"
+  ],
+  "gx.background_music_volume": [
+   "opera",
+   "operagx"
+  ],
+  "gx.hidden_platforms": [
+   "opera",
+   "operagx"
+  ],
+  "gx.hidden_sections": [
+   "opera",
+   "operagx"
+  ],
+  "gx.live_wallpapers.fps": [
+   "opera",
+   "operagx"
+  ],
+  "gx.live_wallpapers.quality": [
+   "opera",
+   "operagx"
+  ],
+  "gx.live_wallpapers.sounds_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "gx.monday_news_categories": [
+   "opera",
+   "operagx"
+  ],
+  "gx.monday_news_locales": [
+   "opera",
+   "operagx"
+  ],
+  "gx.play_background_music": [
+   "opera",
+   "operagx"
+  ],
+  "gx.play_sounds": [
+   "opera",
+   "operagx"
+  ],
+  "gx.selected_platforms": [
+   "opera",
+   "operagx"
+  ],
+  "gx.show-yandex-in-mid-profile": [
+   "opera",
+   "operagx"
+  ],
+  "gx.show_splash": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_browser_sounds_set": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_event_click": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_event_clickVolume": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_event_hover": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_event_hoverVolume": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_event_switch_toggle": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_event_switch_toggleVolume": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_event_tab_close": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_event_tab_closeVolume": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_event_tab_insert": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_event_tab_insertVolume": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_event_tab_slash": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_event_tab_slashVolume": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_in_addressbar": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_in_addressbarVolume": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_typing_sounds_set": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_typing_sounds_set_2": [
+   "opera",
+   "operagx"
+  ],
+  "gx.sounds_volume_v2": [
+   "opera",
+   "operagx"
+  ],
+  "gxc.background_music": [
+   "opera",
+   "operagx"
+  ],
+  "gxc.browser_sounds": [
+   "opera",
+   "operagx"
+  ],
+  "gxc.mouse_gestures": [
+   "opera",
+   "operagx"
+  ],
+  "gxc.notifications": [
+   "opera",
+   "operagx"
+  ],
+  "gxcorner.is_wallpaper_animation_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "import_dialog_open_tabs": [
+   "edge",
+   "opera",
+   "operagx"
+  ],
+  "mouse_gestures.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "opera.vertical_tabs.new_tab_on_top": [
+   "opera",
+   "operagx"
+  ],
+  "performance_tuning.battery_saver_mode.state": [
+   "chromium",
+   "chrome",
+   "edge",
+   "brave",
+   "vivaldi",
+   "opera",
+   "operagx"
+  ],
+  "performance_tuning.intervention_notification.enabled": [
+   "chromium",
+   "chrome",
+   "edge",
+   "brave",
+   "vivaldi",
+   "opera",
+   "operagx"
+  ],
+  "personal_news.notification_interval_minutes": [
+   "opera",
+   "operagx"
+  ],
+  "personal_news.settings_data": [
+   "opera",
+   "operagx"
+  ],
+  "pinboard.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "play_again.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "play_again.folded": [
+   "opera",
+   "operagx"
+  ],
+  "play_again.visibility_state": [
+   "opera",
+   "operagx"
+  ],
+  "player_service.delay_before_resuming": [
+   "opera",
+   "operagx"
+  ],
+  "player_service.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "player_service.pause_for_other_media": [
+   "opera",
+   "operagx"
+  ],
+  "power_save_mode.always_show_icon": [
+   "opera",
+   "operagx"
+  ],
+  "power_save_mode.automatic_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "power_save_mode.battery_level_for_automatic": [
+   "opera",
+   "operagx"
+  ],
+  "power_save_mode.emulated_battery_level": [
+   "opera",
+   "operagx"
+  ],
+  "power_save_mode.feature_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "private_mode.welcome_page_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "rich_hints.ab_test_group_allegiance": [
+   "opera",
+   "operagx"
+  ],
+  "rich_hints.events": [
+   "opera",
+   "operagx"
+  ],
+  "rich_hints.hint_variable_value_map": [
+   "opera",
+   "operagx"
+  ],
+  "rich_hints.marketplace_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "rocker_gestures.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "safebrowsing.no_protection_disabled_permanently": [
+   "chrome",
+   "edge",
+   "brave"
+  ],
+  "search.google_lens_in_context_menu": [
+   "opera",
+   "operagx"
+  ],
+  "search.google_lens_on_start_page": [
+   "opera",
+   "operagx"
+  ],
+  "search_engines_private.status_hidden_list": [
+   "opera",
+   "operagx"
+  ],
+  "search_in_tabs.show_all_closed_items": [
+   "opera",
+   "operagx"
+  ],
+  "shaders.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.bigger_tiles": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.column_count": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.disable_animations": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.hide_plus_button": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.hide_search_box": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.partners.blacklist": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.show_suggestions": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.suggestions.removed": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.tile_animation": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.tile_click_animation": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.tile_click_shader": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.tile_default_shader": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.tile_hover_shader": [
+   "opera",
+   "operagx"
+  ],
+  "speeddial.tile_show_title": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.adjust_columns": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.background_color": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.campaigns.activated": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.campaigns.custom_server": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.campaigns.dont_show": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.campaigns.remind_after": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.compact_layout": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.crypto_briefing_custom_server": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.crypto_briefing_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.crypto_suggestions_catalog_custom_server": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.font_color": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.hide_speeddial": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.make_opera_yours.collapsed": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.make_opera_yours.dont_show": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.make_opera_yours.pulses_played": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.navigation_config": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.navigation_hide_toggle_tooltip_state": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.news_categories": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.news_locales": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.news_netflix_notifications_tolerance": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.search_engine_suggestion_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.search_engine_suggestion_next_appearance": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.search_engine_suggestion_previous_action": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.search_engine_suggestion_tries": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.show_campaigns": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.show_news_container": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.weather.custom_location": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.weather.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.weather.temperature_in_celsius": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.yandex_style_overrides": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.zen_news.variant": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.zen_news_leads.ab_test_state": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.zen_news_leads.dont_show": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.zen_news_leads.non_sd_clicks_ab_test_state": [
+   "opera",
+   "operagx"
+  ],
+  "startpage.zen_news_leads.remind_after": [
+   "opera",
+   "operagx"
+  ],
+  "sticky_site_in_sidebar": [
+   "opera",
+   "operagx"
+  ],
+  "themes.custom_wallpapers_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "themes.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.browser.mini_player.show_toolbar_artwork_background": [
+   "opera",
+   "operagx"
+  ],
+  "ui.browser.sidebar.autohide": [
+   "opera",
+   "operagx"
+  ],
+  "ui.browser.sidebar.item_prefs": [
+   "opera",
+   "operagx"
+  ],
+  "ui.browser.sidebar.notifications_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.browser.sidebar.visible": [
+   "opera",
+   "operagx"
+  ],
+  "ui.currency_converter.currency": [
+   "opera",
+   "operagx"
+  ],
+  "ui.currency_converter.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.dark_skin": [
+   "opera",
+   "operagx"
+  ],
+  "ui.feedback_dialog_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.launches_until_default_browser_check": [
+   "opera",
+   "operagx"
+  ],
+  "ui.live_background_visible": [
+   "opera",
+   "operagx"
+  ],
+  "ui.open_startpage_on_session_restore": [
+   "opera",
+   "operagx"
+  ],
+  "ui.reduce_motion": [
+   "opera",
+   "operagx"
+  ],
+  "ui.scroll_on_active_tab_on_click": [
+   "opera",
+   "operagx"
+  ],
+  "ui.search_popup_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.set_as_default_browser_prompt_answer": [
+   "opera",
+   "operagx"
+  ],
+  "ui.sharpen_videos": [
+   "opera",
+   "operagx"
+  ],
+  "ui.sharpen_videos_dynamic_preview": [
+   "opera",
+   "operagx"
+  ],
+  "ui.sharpen_videos_overlay_button": [
+   "opera",
+   "operagx"
+  ],
+  "ui.sharpen_videos_strength": [
+   "opera",
+   "operagx"
+  ],
+  "ui.show_easy_files": [
+   "opera",
+   "operagx"
+  ],
+  "ui.show_emojis_on_tabs": [
+   "opera",
+   "operagx"
+  ],
+  "ui.show_related_tabs": [
+   "opera",
+   "operagx"
+  ],
+  "ui.show_tab_hover_bubble_view": [
+   "opera",
+   "operagx"
+  ],
+  "ui.show_tab_hover_bubble_view_animations": [
+   "opera",
+   "operagx"
+  ],
+  "ui.show_tab_preview": [
+   "opera",
+   "operagx"
+  ],
+  "ui.split_screen_by_drag_and_drop_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.split_screen_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.start_page_button_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.tab_footprints_threshold": [
+   "opera",
+   "operagx"
+  ],
+  "ui.tab_islands.auto_island_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.tab_media_underline_indicator_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.tab_scrolling_enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.theme_palette_accent_color": [
+   "opera",
+   "operagx"
+  ],
+  "ui.theme_palette_accent_light_color": [
+   "opera",
+   "operagx"
+  ],
+  "ui.theme_palette_base_color": [
+   "opera",
+   "operagx"
+  ],
+  "ui.theme_palette_base_light_color": [
+   "opera",
+   "operagx"
+  ],
+  "ui.time_converter.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.units_conversion.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "ui.warn_on_closing_multiple_tabs": [
+   "opera",
+   "operagx"
+  ],
+  "ui.warn_on_quitting_opera_with_multiple_tabs": [
+   "opera",
+   "operagx"
+  ],
+  "ui.workspaces.config.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "universal_optout.enabled": [
+   "chromium",
+   "chrome",
+   "edge",
+   "brave",
+   "vivaldi",
+   "opera",
+   "operagx"
+  ],
+  "update.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "update.server_url": [
+   "opera",
+   "operagx"
+  ],
+  "video_conference_popout.autodetach": [
+   "opera",
+   "operagx"
+  ],
+  "video_conference_popout.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "video_conference_popout.transparency": [
+   "opera",
+   "operagx"
+  ],
+  "video_popout.autodetach": [
+   "opera",
+   "operagx"
+  ],
+  "video_popout.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "video_popout.show_detach_button": [
+   "opera",
+   "operagx"
+  ],
+  "video_popout.transparent": [
+   "opera",
+   "operagx"
+  ],
+  "volume_booster.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "wallpapers.daily.enabled": [
+   "opera",
+   "operagx"
+  ],
+  "wallpapers.selection_times": [
+   "opera",
+   "operagx"
+  ],
+  "wallpapers.source": [
+   "opera",
+   "operagx"
+  ]
+ }
+}

@@ -1,0 +1,52 @@
+{
+ "Kept by the browser for all its profiles, outside the profile: not synced": [
+  "babe.enabled",
+  "background_mode.enabled",
+  "browser.hovercard.image_previews_enabled",
+  "browser.hovercard.memory_usage_enabled",
+  "dropdown.recent_search.enabled",
+  "dropdown.recently_closed.enabled",
+  "dropdown.top_site.enabled",
+  "earlybird.localstate.enabled",
+  "internal_only_uis_enabled",
+  "omnibox_everywhere.background_mode",
+  "omnibox_everywhere.enabled",
+  "omnibox_everywhere.launch_on_startup",
+  "performance_tuning.battery_saver_mode.state",
+  "performance_tuning.intervention_notification.enabled",
+  "rich_hints.ab_test_group_allegiance",
+  "settings.a11y.overscroll_history_navigation",
+  "settings.toast.alert_level",
+  "update.enabled"
+ ],
+ "Guarded by the browser against outside changes in some browsers (Opera and Opera GX above all): left alone there": [
+  "adblocker.enabled",
+  "adblocker.trackers.enabled",
+  "bookmarks.partners.receiving_enabled",
+  "browser.fraud_protection_enabled",
+  "continue_shopping.amazon_section_enabled",
+  "continue_shopping.booking_section_enabled",
+  "download.prompt_for_download",
+  "speeddial.show_suggestions",
+  "startpage.hide_speeddial",
+  "startpage.show_campaigns",
+  "ui.open_startpage_on_session_restore"
+ ],
+ "Arrives in the file, and the browser puts its own value back when it starts (seen in some browsers)": [
+  "bookmark_bar.show_on_all_tabs",
+  "continue_on_mixed.enabled",
+  "https_only_mode_enabled",
+  "translate.enabled",
+  "ui.dark_skin",
+  "ui.live_background_visible",
+  "webkit.webprefs.default_fixed_font_size"
+ ],
+ "Waterfox locks its own value": [
+  "browser.discovery.enabled",
+  "browser.urlbar.quicksuggest.online.enabled",
+  "browser.urlbar.suggest.quicksuggest.sponsored"
+ ],
+ "Did not arrive in Waterfox in the browser run, though not locked there: not explained": [
+  "browser.ipProtection.bandwidth.enabled"
+ ]
+}

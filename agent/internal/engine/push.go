@@ -248,6 +248,7 @@ func (e *Engine) pushStaged(ctx context.Context, m state.Mapping, idx *snapshot.
 	}
 	if isChromium(m) {
 		e.commitStore(m, st)
+		e.noteAligned(m)
 	}
 	return results, nil
 }
@@ -259,6 +260,10 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		return res, err
 	}
 	res.Head = head
+	if l.Target == policy.Mapped && !e.API.KnowsMapped() {
+		res.Status, res.Detail = StUnchanged, "the server does not have this yet"
+		return res, nil
+	}
 	base, err := e.St.Base(m.Key(), l.Name)
 	if err != nil {
 		return res, err
@@ -350,6 +355,11 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 		}
 		return res, nil
 	case base == "" && len(man.Files) == 0 && len(man.Prefs) == 0 && man.Bookmarks == nil:
+		// A browser can hold nothing of the mapped layer and still have to take what another one put there.
+		if l.Target == policy.Mapped && head != "" {
+			res.Status, res.Detail = StBehind, "remote has a newer snapshot"
+			return res, nil
+		}
 		res.Status = StUnchanged
 		res.Detail = "layer is empty locally"
 		if lostBase {
@@ -461,7 +471,12 @@ func (e *Engine) pushLayer(ctx context.Context, m state.Mapping, st *snapshot.St
 			}
 			noBaseOK = noBaseOK || own
 		}
-		mid, merr := e.Merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: mergeOn, Listed: listed,
+		// The mapped layer is new to a profile that was synced before it existed: its first exchange needs no base.
+		merger := e.Merger
+		if l.Target == policy.Mapped && base == "" && merger != nil {
+			merger = &ThreeWay{AllowNoBase: true, Attempts: 8, Sleep: time.Sleep}
+		}
+		mid, merr := merger.Resolve(ctx, e, Conflict{ProfileID: m.LogicalID, Layer: l.Name, Base: base, RemoteHead: remote, Local: man, Refs: refs, LostBase: noBaseOK, BaseM: mergeOn, Listed: listed,
 			Committing: func(manID string) { e.notePending(m, l.Name, storedBase, manID, raw) },
 			Committed:  func(res *snapshot.Manifest) { e.noteCommittedContainers(ctx, m, res) }})
 		if merr != nil {
@@ -591,7 +606,7 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 		}
 	}
 	if man.Fam == "" { // Chromium prefs have their own rules
-		man.SkipPref = func(name string) bool { return e.Pol.ClassifyPref(name) == policy.Exclude }
+		man.SkipPref = func(name string) bool { return e.Pol.ClassifyPref(name) == policy.Exclude && !policy.RetiredPref(name) }
 		man.SkipFile = func(rel string) bool { return snapshot.Unsynced(e.Pol, rel) }
 	}
 	e.carryHeld(m, l, man, baseM)
@@ -602,6 +617,13 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 	}
 	if man.Fam == snapshot.FamChromium {
 		st.CarryChromiumPrefs(man, baseM, l.Target)
+		if l.Target != policy.Native {
+			own, err := e.syncedBefore(context.Background(), m, m.Family)
+			if err != nil {
+				own = nil // then what is in the profile speaks
+			}
+			st.ShareOut(m.Family, l.Target, man, baseM, own, e.freshMapping(m).Mapped)
+		}
 	}
 	st.CarryDeferred(man, baseM, l.Target)
 	snapshot.CarryUnstorable(man, baseM)
