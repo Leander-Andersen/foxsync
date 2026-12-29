@@ -16,7 +16,9 @@ BROWSERS = {   # family: (program, its folder below the Windows home, its folder
     "opera": (None, r"AppData\Roaming\Opera Software\Opera Stable", "opera"),
     "operagx": (None, r"AppData\Roaming\Opera Software\Opera GX Stable", "opera-gx"),
 }
-SHOW, HOME_BUTTON, DOWNLOADS = "bookmark_bar.show_on_all_tabs", "browser.show_home_button", "download.default_directory"
+# two settings that travel, one the block list keeps on its computer (the home button: the browser protects it), one that
+# names a folder of the computer
+SHOW, TRACK, HOME_BUTTON, DOWNLOADS = "bookmark_bar.show_on_all_tabs", "enable_do_not_track", "browser.show_home_button", "download.default_directory"
 
 
 def switched_on(R):
@@ -75,8 +77,11 @@ def one(R, box, programs, fs, name, exe, windir, lindir, key):
         return rc, out
 
     box.chrome(exe, udd, [["bm_add", [["Work", "Example åø", "https://example.org/a"], [None, "Docs", "https://example.org/docs"], ["other", "Other", "https://example.net/"]]]])
-    got = box.chrome(exe, udd, [["setpref", SHOW, True], ["setpref", HOME_BUTTON, True], ["setpref", DOWNLOADS, r"C:\Users\devbox\made-up-downloads"],
+    got = box.chrome(exe, udd, [["setpref", SHOW, True], ["setpref", TRACK, True], ["setpref", HOME_BUTTON, True],
                                 ["visit", S + "/policy?w1"], ["cookie_set"]])
+    box.set_pref(profile, DOWNLOADS, r"C:\Users\devbox\made-up-downloads")
+    # what the browser itself keeps over a restart, before foxsync has seen the profile
+    kept = box.chrome(exe, udd, [["cookie_get"]])[0] == ["made-up"]
     box.set_site(profile, "example.org", 1.5)
     R.log("%s first steps on Windows: %s, site %s" % (name, got, box.site(profile, "example.org")))
     box.look(name + " started")
@@ -103,26 +108,29 @@ def one(R, box, programs, fs, name, exe, windir, lindir, key):
     rc, out = lin.enroll(S, "Shop-" + name, key, home=lhome, exe=lin.fs)
     R.check(name + ": the second computer connects", rc == 0, out)
     R.ran(lin, name + ": link on Linux", "link", lprofile, "--to", lid, "--adopt")
-    got = lin.chrome(lexe, ludd, [["tree"], ["getpref", SHOW], ["getpref", HOME_BUTTON], ["getpref", DOWNLOADS]])
+    got = lin.chrome(lexe, ludd, [["tree"], ["getpref", SHOW], ["getpref", TRACK], ["getpref", HOME_BUTTON], ["getpref", DOWNLOADS]])
     R.check(name + ": bookmarks Windows -> Linux", any("Example åø" in b for b in got[0]) and len(got[0]) >= 3, got[0])
     R.check(name + ": settings Windows -> Linux", got[1] is True and got[2] is True, got[1:3])
-    R.check(name + ": a blocked setting (download folder) stays on its computer", "made-up-downloads" not in str(got[3]), got[3])
+    R.check(name + ": blocked settings (home button, download folder) stay on their computer", got[3] is not True and "made-up-downloads" not in str(got[4]), got[3:])
     R.check(name + ": history Windows -> Linux", S + "/policy?w1" in lin.visited(lprofile), "not in History")
     site = lin.site(lprofile, "example.org")
     R.check(name + ": zoom Windows -> Linux", site[0] == 1.5, site)
     R.check(name + ": site permission Windows -> Linux", site[1] == 2, site)
 
-    lin.chrome(lexe, ludd, [["bm_add", [[None, "Back", "https://example.org/back"]]], ["setpref", HOME_BUTTON, False], ["visit", S + "/policy?l1"]])
+    lin.chrome(lexe, ludd, [["bm_add", [[None, "Back", "https://example.org/back"]]], ["setpref", TRACK, False], ["visit", S + "/policy?l1"]])
     lin.set_site(lprofile, "example.net", 2.0)
     R.ran(lin, name + ": upload from Linux", "sync", lprofile)
     rc, out = wsync("download")
     R.check(name + ": download", rc == 0, out)
     box.look(name + " download")
-    got = box.chrome(exe, udd, [["tree"], ["getpref", SHOW], ["getpref", HOME_BUTTON], ["getpref", DOWNLOADS], ["cookie_get"]])
+    got = box.chrome(exe, udd, [["tree"], ["getpref", SHOW], ["getpref", TRACK], ["getpref", HOME_BUTTON], ["getpref", DOWNLOADS], ["cookie_get"]])
     R.check(name + ": bookmarks Linux -> Windows", any(b.endswith("Back") for b in got[0]) and any("Example åø" in b for b in got[0]), got[0])
     R.check(name + ": settings Linux -> Windows", got[1] is True and got[2] is False, got[1:3])
-    R.check(name + ": own download folder untouched", "made-up-downloads" in str(got[3]), got[3])
-    R.check(name + ": the made-up sign-in cookie is still there", got[4] == ["made-up"], got[4])
+    R.check(name + ": own home button and download folder untouched", got[3] is True and "made-up-downloads" in str(got[4]), got[3:5])
+    if kept:
+        R.check(name + ": the made-up sign-in cookie is still there", got[5] == ["made-up"], got[5])
+    else:
+        R.row(name + ": the made-up sign-in cookie is still there", "not tried", "the browser, driven this way, keeps no cookie over a restart even without foxsync")
     R.check(name + ": history Linux -> Windows", S + "/policy?l1" in box.visited(profile), "not in History")
     site = box.site(profile, "example.net")
     R.check(name + ": zoom and permission Linux -> Windows", site == [2.0, 2], site)

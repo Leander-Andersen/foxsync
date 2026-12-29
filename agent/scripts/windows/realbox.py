@@ -277,6 +277,17 @@ class Computer:
         with open(os.path.join(profile, "Preferences"), encoding="utf-8") as f:
             return json.load(f)
 
+    def set_pref(self, profile, name, value):
+        """While the browser is closed: one setting, where the browser keeps it."""
+        p = node = self.prefs_of(profile)
+        *path, last = name.split(".")
+        for k in path:
+            node = node.setdefault(k, {})
+        node[last] = value
+        with open(os.path.join(profile, "Preferences"), "w", encoding="utf-8") as f:
+            json.dump(p, f, separators=(",", ":"))
+        return True
+
     def set_site(self, profile, host, zoom):
         """While the browser is closed: a zoom level for a site, and notifications blocked for it."""
         p = self.prefs_of(profile)
