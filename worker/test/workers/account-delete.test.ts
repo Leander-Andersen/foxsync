@@ -86,6 +86,7 @@ async function person(shared: Blob, o: { admin?: boolean } = {}): Promise<Person
     ["INSERT INTO self_delete_codes (account_id, hash, expires_at, sent, created_at) VALUES (?1, 'x', 1, '[]', ?2)", acc, Date.now()],
     ["INSERT INTO account_retention (account_id, keep_last, updated_at, updated_by) VALUES (?1, 5, 1, ?2)", acc, ADMIN],
     ["INSERT OR IGNORE INTO usage_daily (account_id, day, used_bytes, snapshot_count) VALUES (?1, 1, 1, 1)", acc],
+    ["INSERT INTO problem_reports (number, account_id, device_id, device_name, version, words, body, at) VALUES (?1, ?2, ?3, 'Work', '1', 'x', '{}', ?4)", ulid(), acc, d1, Date.now()],
     ["INSERT OR IGNORE INTO usage_counters (account_id, day, requests) VALUES (?1, 99999, 1)", acc],
     ["INSERT OR IGNORE INTO backup_group_profiles (profile_id, group_id) VALUES (?1, 'group')", p1],
     [

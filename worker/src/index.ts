@@ -29,6 +29,7 @@ import { register as diagRoutes } from "./routes/diag";
 import { register as inviteRoutes } from "./routes/invites";
 import { register as mailRoutes } from "./routes/mail";
 import { register as privacyRoutes } from "./routes/privacy";
+import { register as reportRoutes } from "./routes/reports";
 import { PAGE_CSP, page as privacyPage } from "./privacy";
 import type { Add, Params, Route } from "./routes/types";
 import * as T from "./target";
@@ -151,6 +152,7 @@ auditRoutes(add);
 mailRoutes(add);
 inviteRoutes(add);
 privacyRoutes(add);
+reportRoutes(add);
 costRoutes(add);
 diagRoutes(add);
 

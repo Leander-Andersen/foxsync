@@ -160,6 +160,7 @@ export async function exportData(env: Env, accountId: string): Promise<Response>
     keys: await all("SELECT key_id, created_at, created_by_device FROM account_keys WHERE account_id = ?1"),
     locked_keys: await all(`SELECT device_id, key_id, wrapped FROM device_keys WHERE device_id IN ${computers}`),
     storage_history: await all("SELECT day, used_bytes, snapshot_count FROM usage_daily WHERE account_id = ?1"),
+    problem_reports: await all("SELECT number, at, device_name, version, done_at, body FROM problem_reports WHERE account_id = ?1"),
     usage_counters: await all("SELECT * FROM usage_counters WHERE account_id = ?1"),
     saves_per_day: await all("SELECT day, n FROM commit_counts WHERE account_id = ?1"),
     backup_rules: await all("SELECT keep_last, keep_hourly, keep_daily, keep_weekly, keep_monthly, keep_yearly, updated_at FROM account_retention WHERE account_id = ?1"),

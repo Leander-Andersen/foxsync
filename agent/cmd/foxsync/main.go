@@ -205,6 +205,8 @@ usage: foxsync <command> [flags]
   export [--out <file>]               save everything the server holds about your account
   account delete                      delete your account: opens the website, where you sign in (if the server
                                       allows it; nothing is deleted from here)
+  report ["what went wrong"] [--when 14:30] [--about NAME] [--no-names] [--show] [--save FILE] [--send-saved]
+                                      send a problem report to the server's administrator
   diagnostics [off|errors|detailed|show]
                                       whether your account sends diagnostics (which step failed, how often; never
                                       names, paths or messages); show: the last events exactly as they were sent
@@ -330,6 +332,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdAccount(ctx, st, rest, out)
 	case "export":
 		return cmdExport(ctx, st, rest, out)
+	case "report":
+		return cmdReport(ctx, st, rest, out)
 	case "diagnostics":
 		return cmdDiagnostics(ctx, st, rest, out)
 	case "repair":

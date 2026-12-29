@@ -54,6 +54,7 @@ export const TABLES: Record<string, { step: "lock" | "profiles" | "blobs" | "aud
   audit_log: { step: "audit", refs: ["actor_email"], why: "lines stay with action and time, without the person" },
   devices: { step: "rest", refs: ["account_id"], why: "its computers" },
   device_keys: { step: "lock", refs: ["device_id", "key_id"], why: "wrapped keys" },
+  problem_reports: { step: "rest", refs: ["account_id", "device_id"], why: "problem reports it sent" },
   usage_counters: { step: "rest", refs: ["account_id"], why: "what it used, for the Costs page" },
   device_variants: { step: "rest", refs: ["device_id", "profile_id"], why: "what its computers reported" },
   device_bases: { step: "rest", refs: ["device_id", "profile_id"], why: "what its computers reported" },
@@ -656,7 +657,7 @@ async function removeRows(r: Run): Promise<void> {
   const ownProfile = `profile_id ${isMine} AND NOT EXISTS (SELECT 1 FROM profiles x WHERE x.id = profile_id AND x.account_id <> ?2)
     AND NOT EXISTS (SELECT 1 FROM removed_profiles x WHERE x.id = profile_id AND x.account_id <> ?2)`;
   const byAccount = [
-    "account_retention", "usage_daily", "usage_counters", "commit_counts", "account_keys", "key_endorsements", "key_resets", "key_reset_blobs",
+    "account_retention", "usage_daily", "usage_counters", "problem_reports", "commit_counts", "account_keys", "key_endorsements", "key_resets", "key_reset_blobs",
     "removed_profiles", "identities", "enrollments", "invites", "hardware_refusals", "self_delete_codes",
   ].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE account_id = ?1`).bind(acc));
   const by = (tables: string[], where: string, values: string) => tables.map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE ${where}`).bind(values, acc));

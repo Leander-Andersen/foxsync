@@ -234,6 +234,7 @@ func (r *runner) onReady() {
 	systray.AddSeparator()
 	open := addItem("Open foxsync", "Open the foxsync window in your browser")
 	copyLink := addItem("Copy link to foxsync", "Copy a one-time address of the foxsync window, to open it in another browser")
+	report := addItem("Report a problem", "Tell the server's administrator that something went wrong")
 	syncNow := addItem("Sync now", "Sync every synced profile now")
 	pause := addItem("Pause syncing", "Stop background syncing until resumed")
 	install := addItem("Update available", "Install the new foxsync version")
@@ -383,6 +384,8 @@ func (r *runner) onReady() {
 				r.openGUI()
 			case <-copyLink.ClickedCh:
 				r.copyGUILink()
+			case <-report.ClickedCh:
+				r.openGUIAt("/report")
 			case <-syncNow.ClickedCh:
 				r.syncNow()
 			case <-install.ClickedCh:
