@@ -1765,7 +1765,7 @@ do not share settings.
 | `wifi_connection_monitor.simulated_state` | opera | name says secret, identifier, path, window or statistic (`monitor`) |
 | `zero_suggest_related_suggestions.enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 
-## Firefox and Waterfox: shared between both (428)
+## Firefox and Waterfox: shared between both (415)
 
 | Setting | Registered by |
 |---|---|
@@ -2015,18 +2015,6 @@ do not share settings.
 | `pref.privacy.disable_button.tracking_protection_exceptions` | firefox waterfox |
 | `pref.privacy.disable_button.view_passwords` | firefox waterfox |
 | `pref.privacy.disable_button.view_passwords_exceptions` | firefox waterfox |
-| `privacy.clearOnShutdown.cache` | firefox waterfox |
-| `privacy.clearOnShutdown.cookies` | firefox waterfox |
-| `privacy.clearOnShutdown.downloads` | firefox waterfox |
-| `privacy.clearOnShutdown.formdata` | firefox waterfox |
-| `privacy.clearOnShutdown.history` | firefox waterfox |
-| `privacy.clearOnShutdown.offlineApps` | firefox waterfox |
-| `privacy.clearOnShutdown.sessions` | firefox waterfox |
-| `privacy.clearOnShutdown.siteSettings` | firefox waterfox |
-| `privacy.clearOnShutdown_v2.browsingHistoryAndDownloads` | firefox waterfox |
-| `privacy.clearOnShutdown_v2.cache` | firefox waterfox |
-| `privacy.clearOnShutdown_v2.cookiesAndStorage` | firefox waterfox |
-| `privacy.clearOnShutdown_v2.siteSettings` | firefox waterfox |
 | `privacy.donottrackheader.enabled` | firefox waterfox |
 | `privacy.fingerprintingProtection` | firefox waterfox |
 | `privacy.fingerprintingProtection.pbmode` | firefox waterfox |
@@ -2036,7 +2024,6 @@ do not share settings.
 | `privacy.history.custom` | firefox waterfox |
 | `privacy.resistFingerprinting` | firefox waterfox |
 | `privacy.resistFingerprinting.pbmode` | firefox waterfox |
-| `privacy.sanitize.sanitizeOnShutdown` | firefox waterfox |
 | `privacy.sanitize.timeSpan` | waterfox |
 | `privacy.socialtracking.block_cookies.enabled` | firefox waterfox |
 | `privacy.spoof_english` | firefox waterfox |
@@ -2205,7 +2192,7 @@ do not share settings.
 | `waterfox.search.disableAIFeatures` | waterfox |
 | `waterfox.search.suggestions.useProxy` | waterfox |
 
-## Firefox and Waterfox: never synced (18)
+## Firefox and Waterfox: never synced (31)
 
 | Setting | Registered by | Why |
 |---|---|---|
@@ -2218,6 +2205,19 @@ do not share settings.
 | `browser.smartwindow.tos.consentTime` | firefox | belongs to this computer, changes by itself or is state (policy rule) |
 | `datareporting.healthreport.uploadEnabled` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
 | `datareporting.usage.uploadEnabled` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.clearOnShutdown.cache` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.clearOnShutdown.cookies` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.clearOnShutdown.downloads` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.clearOnShutdown.formdata` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.clearOnShutdown.history` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.clearOnShutdown.offlineApps` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.clearOnShutdown.sessions` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.clearOnShutdown.siteSettings` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.clearOnShutdown_v2.browsingHistoryAndDownloads` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.clearOnShutdown_v2.cache` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.clearOnShutdown_v2.cookiesAndStorage` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.clearOnShutdown_v2.siteSettings` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `privacy.sanitize.sanitizeOnShutdown` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
 | `services.sync.cwtsMigrationNotification.dismissed` | firefox | account or sync data |
 | `services.sync.engine.addons` | firefox waterfox | account or sync data |
 | `services.sync.engine.addresses` | firefox waterfox | account or sync data |

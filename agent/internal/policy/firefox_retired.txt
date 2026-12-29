@@ -32,3 +32,6 @@ sidebar.newTool.migration.*
 network.cookie.CHIPS.migrateDatabaseTarget
 browser.tabs.verticalTabs.tree.migrated
 browser.urlbar.quicksuggest.migrationVersion
+privacy.clearOnShutdown.*
+privacy.clearOnShutdown_v2.*
+privacy.sanitize.sanitizeOnShutdown

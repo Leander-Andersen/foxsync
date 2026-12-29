@@ -12,6 +12,21 @@
       "comment": "credentials (Bitwarden is used)"
     },
     {
+      "match": "pref:privacy.clearOnShutdown.*",
+      "target": "exclude",
+      "comment": "deletes data when the browser closes"
+    },
+    {
+      "match": "pref:privacy.clearOnShutdown_v2.*",
+      "target": "exclude",
+      "comment": "deletes data when the browser closes"
+    },
+    {
+      "match": "pref:privacy.sanitize.sanitizeOnShutdown",
+      "target": "exclude",
+      "comment": "deletes data when the browser closes"
+    },
+    {
       "match": "pref:browser.smartwindow.tos.consentTime",
       "target": "exclude",
       "comment": "a consent of this person on this computer"

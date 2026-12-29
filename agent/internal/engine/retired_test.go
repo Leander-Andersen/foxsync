@@ -14,7 +14,17 @@ import (
 // A setting that stopped travelling keeps what is stored of it, so an agent with the older rules does not take it away
 // from its profile, and this computer's own value is left alone (DESIGN section 119).
 func TestRetiredSettingStaysStored(t *testing.T) {
-	const name = "browser.smartwindow.tos.consentTime"
+	// a consent, and two settings that delete when the browser closes (the second by a glob rule)
+	for name, rule := range map[string]string{
+		"browser.smartwindow.tos.consentTime": "browser.smartwindow.tos.consentTime",
+		"privacy.sanitize.sanitizeOnShutdown": "privacy.sanitize.sanitizeOnShutdown",
+		"privacy.clearOnShutdown_v2.cache":    "privacy.clearOnShutdown_v2.*",
+	} {
+		t.Run(name, func(t *testing.T) { retiredStays(t, name, rule) })
+	}
+}
+
+func retiredStays(t *testing.T, name, rule string) {
 	ctx := context.Background()
 	mk, _ := crypt.NewMasterKey()
 	keys, err := crypt.DeriveKeys(mk)
@@ -25,7 +35,7 @@ func TestRetiredSettingStaysStored(t *testing.T) {
 	srv := httptest.NewServer(ms.handler(t))
 	defer srv.Close()
 	a, m := newDevice(t, srv, keys, "A")
-	older, err := policy.Parse(bytes.Replace(policy.EmbeddedBytes(), []byte(`"pref:`+name+`"`), []byte(`"pref:nothing.of.the.kind"`), 1))
+	older, err := policy.Parse(bytes.Replace(policy.EmbeddedBytes(), []byte(`"pref:`+rule+`"`), []byte(`"pref:nothing.of.the.kind"`), 1))
 	if err != nil {
 		t.Fatal(err)
 	}

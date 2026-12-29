@@ -39,7 +39,7 @@ consent is chosen by a person on the computer it acts on. These never arrive fro
 few words for what a new browser version adds. A default for all sites that allows (other than cookies, JavaScript,
 images, sound, pop-ups) or says "until the browser closes" stays too. What an older agent stored of them is carried on
 unchanged: dropping it would switch it off on that agent's computers. The same holds for the Firefox settings
-that stopped travelling (`firefox_retired.txt`). Search suggestions keep travelling: they did before. Allow and block decisions per site still travel
+that stopped travelling (`firefox_retired.txt`): two consents and clearing when the browser closes. Search suggestions keep travelling: they did before. Allow and block decisions per site still travel
 (section 116).
 
 ## What the real browsers showed
