@@ -8,13 +8,15 @@ import json, os, shutil, subprocess
 HERE = os.path.dirname(os.path.abspath(__file__))
 VERSION = "0.14.0-b.92"
 PF, PF86 = r"C:\Program Files", r"C:\Program Files (x86)"
+# Vivaldi, Opera and Opera GX are not installed there: their packages, unpacked, as their makers publish them
+UNPACKED = r"C:\foxsync-test\browsers"
 BROWSERS = {   # family: (program, its folder below the Windows home, its folder below the Linux ~/.config)
     "chrome": (PF + r"\Google\Chrome\Application\chrome.exe", r"AppData\Local\Google\Chrome\User Data", "google-chrome"),
     "edge": (PF86 + r"\Microsoft\Edge\Application\msedge.exe", r"AppData\Local\Microsoft\Edge\User Data", "microsoft-edge"),
     "brave": (PF + r"\BraveSoftware\Brave-Browser\Application\brave.exe", r"AppData\Local\BraveSoftware\Brave-Browser\User Data", "BraveSoftware/Brave-Browser"),
-    "vivaldi": (None, r"AppData\Local\Vivaldi\User Data", "vivaldi"),
-    "opera": (None, r"AppData\Roaming\Opera Software\Opera Stable", "opera"),
-    "operagx": (None, r"AppData\Roaming\Opera Software\Opera GX Stable", "opera-gx"),
+    "vivaldi": (UNPACKED + r"\vivaldi-bin\vivaldi.exe", r"AppData\Local\Vivaldi\User Data", "vivaldi"),
+    "opera": (UNPACKED + r"\opera\opera.exe", r"AppData\Roaming\Opera Software\Opera Stable", "opera"),
+    "operagx": (UNPACKED + r"\operagx\opera.exe", r"AppData\Roaming\Opera Software\Opera GX Stable", "opera-gx"),
 }
 # two settings that travel, one the block list keeps on its computer (the home button: the browser protects it), one that
 # names a folder of the computer
@@ -45,7 +47,7 @@ def run(R, box, built):
     asked = R.A.browsers.split(",")
     key = ""
     for name, (exe, windir, lindir) in BROWSERS.items():
-        if name not in asked or not exe or not box.exists(exe):
+        if name not in asked or not box.exists(exe):
             R.row(name + " on Windows", "not tried", "the program is not on the test computer" if name in asked else "not asked for")
             continue
         try:
@@ -60,7 +62,7 @@ def one(R, box, programs, fs, name, exe, windir, lindir, key):
     S = R.SERVER
     whome = box.win + "\\chr-" + name
     udd = whome + "\\" + windir
-    profile = udd + "\\Default"
+    profile = udd + "\\Default"   # Opera keeps the first profile in the folder itself: see below
     lhome = R.W + "/linc-" + name
     os.makedirs(lhome + "/h")
     lin = R.realbox.Computer(lhome, programs + "/foxsync-linux-amd64", {}, extra={"HOME": lhome + "/h", "FOXSYNC_TEST": "1",
@@ -76,6 +78,9 @@ def one(R, box, programs, fs, name, exe, windir, lindir, key):
         R.check("%s: %s leaves the sign-in files as they are" % (name, what), before and box.hashes(profile) == before, "before %s" % list(before))
         return rc, out
 
+    box.chrome(exe, udd, [["visit", "about:blank"]])
+    if not box.exists(profile + "\\Preferences"):
+        profile = udd
     box.chrome(exe, udd, [["bm_add", [["Work", "Example åø", "https://example.org/a"], [None, "Docs", "https://example.org/docs"], ["other", "Other", "https://example.net/"]]]])
     got = box.chrome(exe, udd, [["setpref", SHOW, True], ["setpref", TRACK, True], ["setpref", HOME_BUTTON, True],
                                 ["visit", S + "/policy?w1"], ["cookie_set"]])
@@ -105,6 +110,8 @@ def one(R, box, programs, fs, name, exe, windir, lindir, key):
         lid = json.load(f)["mappings"][0]["logical_id"]
 
     lin.chrome(lexe, ludd, [["visit", "about:blank"]])
+    if profile == udd and name.startswith("opera"):
+        R.log(name + ": Opera on Windows keeps the profile in its own folder; the stand-in here has it under Default")
     rc, out = lin.enroll(S, "Shop-" + name, key, home=lhome, exe=lin.fs)
     R.check(name + ": the second computer connects", rc == 0, out)
     R.ran(lin, name + ": link on Linux", "link", lprofile, "--to", lid, "--adopt")
