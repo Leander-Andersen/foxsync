@@ -37,10 +37,10 @@ user_pref("app.update.auto", false); user_pref("app.update.enabled", false);
 U
 ( HOME=$FFHOME MOZ_HEADLESS=1 "$FIREFOX" --headless --no-remote --profile "$FRUN" about:blank >"$SCR/ff-run.log" 2>&1 & )
 PID=""
-for i in $(seq 1 40); do PID=$(ff_pid $FRUN); [ -n "$PID" ] && break; sleep 0.5; done
+for i in $(seq 1 180); do PID=$(ff_pid $FRUN); [ -n "$PID" ] && break; sleep 0.5; done
 check "Firefox is running in the root" test -n "$PID"
 check "that pid is firefox" bash -c "ps -o comm= -p '$PID' | grep -qi firefox"
-sleep 4
+wait_for 90 places_made $FRUN; sleep 4
 
 echo "##### 3. add profiles while it runs"
 $FS profile create --family firefox --name Work 2>&1 | sc | tee $SCR/create.out

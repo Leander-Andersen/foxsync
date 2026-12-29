@@ -30,6 +30,9 @@ The installer and the program are not code-signed. Windows may show "Windows pro
 as unknown. Whether to run it is your decision. Only get the installer from the server of the person who asked you to
 test.
 
+Some computers with Windows 11 have Smart App Control on. It blocks programs that are not signed and gives no way past it.
+Then this version cannot be tested there. Leave Smart App Control as it is, and tell the person who asked you to test.
+
 **If Windows Security (Defender) or another antivirus program warns about foxsync: stop.** Do not go on. Send the exact
 words of the warning, the name it gives the threat and what you were doing to the person who asked you to test.
 
