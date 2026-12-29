@@ -115,6 +115,11 @@ export const ROWS: Row[] = [
     tables: ["usage_daily", "commit_counts"],
   },
   {
+    id: "reports", what: "A problem report you send: what you wrote, when it happened, and what the program says about itself around then (version, system, browsers and their versions, profile names and the computer's name unless left out, the state of the sync, cleaned log lines). Never keys, passwords, addresses of pages, titles or what you sync. Unlike synced data it is not encrypted",
+    why: "So that the administrator can find the fault", basis: "consent", where: DB, keep: "90 days", who: "The administrators (and you: the list on the website, and the download of your data)", sealed: "No",
+    gone: "The nightly clean-up after 90 days, an administrator, or deleting the account", tables: ["problem_reports"],
+  },
+  {
     id: "costs", what: "What your account uses of the server, per day: numbers of requests, database rows and file operations, the time spent, mails sent and log entries. Numbers only, nothing about what you sync",
     why: "To see what running the server costs, per account", basis: "interest", where: DB, keep: "Daily figures 13 months", who: "The administrators (and you, in the download of your data)", sealed: "No",
     gone: "The nightly clean-up, deleting the account", tables: ["usage_counters"],

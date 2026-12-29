@@ -692,3 +692,23 @@ code.checkcode { font-size: 1.15em; font-weight: 700; white-space: nowrap; }
 .costs .keys + p, .costs .sbar + p { margin-top: var(--s3); }
 .costs .fields label { display: flex; flex-direction: column; gap: var(--s1); }
 @media (max-width: 640px) { .costs td.num { text-align: left; } }
+
+/* Report a problem (views/Report.tsx) */
+.report-form fieldset { border: 0; padding: 0; margin: 0 0 var(--s3); }
+.report-form legend { font-weight: 500; padding: 0; }
+.report-when label { display: flex; align-items: center; gap: 8px; min-height: 36px; flex-wrap: wrap; }
+.report-form label.field > .input { display: block; width: 100%; }
+.report-form .check { display: flex; align-items: flex-start; margin-bottom: var(--s2); }
+.report-text { font-family: var(--mono); font-size: 0.76rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 10px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; margin: 0 0 var(--s3); }
+.report-link { margin-top: 8px; }
+.foot .report-open { margin: 0 0 8px; }
+.report-mine { list-style: none; margin: 0; padding: 0; }
+.report-mine li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: var(--s3) var(--s4); border-top: 1px solid var(--border); }
+.report-mine li:first-child { border-top: 0; }
+.report-mine li > div { flex-basis: 100%; }
+.report-mail { display: flex; align-items: flex-start; margin-bottom: var(--s3); }
+.report-part { margin-bottom: var(--s3); }
+.report-part h2 { margin: 0 0 var(--s2); }
+.report-part dl.kv + dl.kv { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; }
+.report-log { max-height: 480px; margin: 0; }
+.report-acts { display: flex; flex-wrap: wrap; gap: var(--s2); margin: var(--s3) 0; }

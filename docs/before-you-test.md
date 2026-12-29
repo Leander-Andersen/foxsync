@@ -22,7 +22,7 @@ This is a test version. It can have faults that lose or mix up browser data.
   of what it changed in your profiles.
 - On the server: your profiles, encrypted, and what the server's administrator sees: the computer's name, the
   account, times and sizes.
-- Error reports are sent only if you say yes.
+- Automatic error reports are sent only if you say yes.
 
 ## Installing
 
@@ -32,6 +32,10 @@ test.
 
 **If Windows Security (Defender) or another antivirus program warns about foxsync: stop.** Do not go on. Send the exact
 words of the warning, the name it gives the threat and what you were doing to the person who asked you to test.
+
+## When something goes wrong
+
+Press **Report a problem** (bottom of the menu, in Settings, beside an error message, or on the tray icon), say what happened and when, and press Send; quote the number you get. You can look at everything before it goes; the server's administrator can read it.
 
 ## Removing it
 

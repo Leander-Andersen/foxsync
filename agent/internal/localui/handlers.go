@@ -262,6 +262,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.settingsCopyRoutes(mux)
 	s.diagRoutes(mux)
 	s.privacyRoutes(mux)
+	s.reportRoutes(mux)
 	s.get(mux, "/local-api/local-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		ps, err := e.LocalProfileList()
 		return map[string]any{"profiles": ps}, err

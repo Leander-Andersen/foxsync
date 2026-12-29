@@ -5,7 +5,7 @@ import { clock } from "../format";
 import { local, refresh, toast, useAsync, useOverview } from "../store";
 import { runSyncJob } from "../syncrun";
 import type { DeviceInfo, LocalHealth, LocalProblem, RepairPoint } from "../types";
-import { Banner, IconCheck, Pill, ProgressLines, Spinner, useAction } from "../ui";
+import { Banner, IconCheck, Pill, ProgressLines, Spinner, useAction, ReportThis } from "../ui";
 
 /** A computer's state as one pill. While the server cannot be reached, nothing old is shown as fine. */
 export function ComputerPill({ d, now }: { d: Pick<DeviceInfo, "health" | "last_seen_at" | "too_old_to_sync">; now: number }) {
@@ -104,6 +104,7 @@ const Failed = ({ what, error }: { what: string; error: Error }) => (
       <summary>Details</summary>
       <span class="wrapany">{error.message}</span>
     </details>
+    <ReportThis text={`${what} ${error.message}`} />
   </div>
 );
 

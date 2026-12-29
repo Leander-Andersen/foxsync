@@ -35,6 +35,7 @@ import type {
 } from "./types";
 import { friendlyError } from "./errors";
 import { adminApi, type AdminApi } from "./adminapi";
+import type { ReportRow } from "./adminapi/reports";
 
 export type { AdminApi };
 
@@ -166,6 +167,8 @@ export interface Backend {
   setSettings(patch: Record<string, unknown>): Promise<SyncSettings>;
   /** the privacy notice (design section 113): the current version and the one this account says it has read */
   privacy(): Promise<PrivacyState>;
+  /** the problem reports this account sent (design section 122) */
+  reports(): Promise<{ reports: ReportRow[] }>;
   privacySeen(version: number): Promise<PrivacyState>;
   /** everything the server holds about the account, as a file */
   exportData(): Promise<Blob>;
@@ -381,6 +384,7 @@ export function makeRemote(): RemoteBackend {
       return (await http<{ sync_requested_at: number }>("POST", "api/sync-request")).sync_requested_at;
     },
     settings: () => get<SyncSettings>("api/settings"),
+    reports: () => get<{ reports: ReportRow[] }>("api/reports"),
     privacy: () => get<PrivacyState>("api/privacy"),
     privacySeen: (version) => http<PrivacyState>("POST", "api/privacy/seen", { version }),
     async exportData() {
@@ -421,6 +425,7 @@ export function makeLocal(): LocalBackend {
       const [r, k, st] = await Promise.all([g<{ remote: Overview; local?: LocalMapping[] | null; keys?: KeyReport | null; checked_at?: number; last_sync_at?: number }>("overview"), g<KeyReport>("keys").catch(() => null), g<LocalStatus>("status").catch(() => null)]);
       return { ...r.remote, paused: !!st?.paused, account_paused: !!st?.account_paused, device_id: st?.device_id, notices: st?.notices ?? [], enrollments: [], local: r.local ?? [], keys: k ?? r.keys ?? null, checked_at: r.checked_at, last_sync_at: r.last_sync_at };
     },
+    reports: () => g<{ reports: ReportRow[] }>("reports"),
     privacy: () => g<PrivacyState>("privacy"),
     privacySeen: (version) => p<PrivacyState>("privacy/seen", { version }),
     async exportData() {

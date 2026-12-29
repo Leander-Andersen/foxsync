@@ -67,6 +67,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | privacy notice, "I have read it", download of own data; a new table needs a row | `worker/src/{privacy,privacyData}.ts`, `routes/privacy.ts`, `ui/src/views/privacy.tsx`, `internal/{api,localui}/privacy.go`, `cmd/foxsync/privacy.go`; `scripts/e2e-privacy.sh` | 113 |
 | time limits (audit 12 months, removed computers 90 days), deleting one's own account | `worker/src/{retire,accountDelete,deleteCode}.ts`, `routes/deletion.ts`, `ui/src/views/privacy.tsx`; `test/workers/limits.test.ts` | 117 |
 | what the server costs: counting per account, the price table, Admin > Costs | `worker/src/{meter,prices,costs}.ts`, `routes/costs.ts`, `ui/src/views/admin/Costs.tsx`, `cmd/foxsync/admin_costs.go`; `scripts/{e2e-costs.sh,check-costs.py}`; a new binding must be wrapped in `meter.ts` | 121 |
+| Report a problem: what a computer collects and cleans, sending, the administrator's list | `internal/report`, `internal/localui/report.go`, `cmd/foxsync/{report,admin_reports}.go`; `worker/src/{reports,reportsPrune}.ts`; `ui/src/{reportOpen,reportApi}.ts`, `views/{Report,MyReports}.tsx`, `views/admin/Reports.tsx`; `scripts/e2e-report.sh` | 122 |
 | database | `worker/migrations` (applied by the Worker itself) | 15 |
 
 ## Checks

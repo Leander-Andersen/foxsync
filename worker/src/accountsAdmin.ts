@@ -333,6 +333,7 @@ export async function mergeAccounts(req: Request, env: Env, actor: UserCtx, targ
         )
         .bind(target, source),
     ),
+    db.prepare("UPDATE problem_reports SET account_id = ?1 WHERE account_id = ?2").bind(target, source),
     ...moveUsageStmts(env, target, source),
     db.prepare("DELETE FROM accounts WHERE id = ?1").bind(source),
     ...kept.stmts,

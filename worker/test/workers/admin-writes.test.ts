@@ -173,6 +173,12 @@ const allowIt: Case = async () => ({ path: `refusals/${await refusal()}/allow`, 
 const revokeIt: Case = async () => ({ path: `devices/${(await computer()).device}` });
 
 /** Keyed by the route; `path` in the answer is below /app/api/admin/ or /api/admin/. Several cases: several write paths. */
+async function aReport(): Promise<string> {
+  const number = crypto.randomUUID().slice(0, 6);
+  await q("INSERT INTO problem_reports (number, account_id, device_id, device_name, version, words, body, at) VALUES (?1, 'a', 'd', 'Work', '1', 'x', '{}', ?2)", number, Date.now()).run();
+  return number;
+}
+
 const CASES: Record<string, Case[]> = {
   [`PUT ${A}/diag/request`]: [
     async () => {
@@ -308,6 +314,9 @@ const CASES: Record<string, Case[]> = {
   [`DELETE /api/admin/update-target`]: [targetClear],
   [`PUT ${A}/update-channel`]: [channel],
   [`PUT /api/admin/update-channel`]: [channel],
+  [`POST ${A}/reports/:number/done`]: [async () => ({ path: `reports/${await aReport()}/done`, json: { done: true } })],
+  [`DELETE ${A}/reports/:number`]: [async () => ({ path: `reports/${await aReport()}` })],
+  [`PUT ${A}/report-mail`]: [async () => ({ path: "report-mail", json: { mail: false } })],
   [`PUT ${A}/privacy`]: [async () => ({ path: "privacy", json: { name: "Alice", contact: "privacy@example.org" } })],
   [`PUT ${A}/costs/prices`]: [async () => ({ path: "costs/prices", json: { prices: { requests: 0.5 }, currency: { code: "NOK", rate: 10 } } })],
   [`PUT ${A}/self-delete`]: [async () => ({ path: "self-delete", json: { allowed: false } })],
