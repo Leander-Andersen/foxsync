@@ -101,6 +101,9 @@ func TestActingSettingsStayOnTheirComputer(t *testing.T) {
 	if got := apply(); got != full {
 		t.Errorf("removed or changed here: %s", got)
 	}
+	if n := "search.suggest_enabled"; pol.ClassifyChromiumPref(n) == policy.Exclude {
+		t.Errorf("%s travelled since the first list and stays travelling", n)
+	}
 	// what an older agent stored is carried on
 	man := &Manifest{}
 	base := &Manifest{Prefs: map[string]any{"browser.clear_data.cookies_on_exit": "true", "glic.tab_context_enabled": "true"}}

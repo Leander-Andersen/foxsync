@@ -50,7 +50,6 @@ edge_mouse_gesture.circle_to_copilot_in_web_page_enabled
 copilot_vision
 
 # sends content, typing, addresses or use to another service
-search.suggest_enabled
 vivaldi.address_bar.search.suggest_enabled
 vivaldi.address_bar.inline_search.suggest_enabled
 dropdown.personalized_suggestions

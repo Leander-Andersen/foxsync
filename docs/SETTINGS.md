@@ -13,7 +13,7 @@ do not share settings.
 | Always show the full address | `omnibox.prevent_url_elisions` | opera: `ui.show_full_url`, operagx: `ui.show_full_url`, vivaldi: `vivaldi.address_bar.show_full_url` |
 | Ctrl+Tab goes through tabs in the order last used | `browser.ctrl_tab_mru` | opera: `ui.tab_cycling.in_activation_order`, operagx: `ui.tab_cycling.in_activation_order`, vivaldi: `vivaldi.tabs.cycle_by_recent_order` |
 
-## Chrome family: shared by every browser of the family (102)
+## Chrome family: shared by every browser of the family (103)
 
 | Setting | Registered by |
 |---|---|
@@ -87,6 +87,7 @@ do not share settings.
 | `profile.cookie_controls_mode` | chromium chrome edge brave vivaldi opera operagx |
 | `safebrowsing.bundle` | chromium chrome edge brave vivaldi opera operagx |
 | `safebrowsing.enabled` | chromium chrome edge brave vivaldi |
+| `search.suggest_enabled` | chromium chrome edge brave vivaldi opera operagx |
 | `settings.a11y.apply_page_colors_only_on_increased_contrast` | chrome edge brave opera operagx |
 | `settings.a11y.caretbrowsing.enabled` | chromium chrome edge brave vivaldi opera operagx |
 | `settings.a11y.enable_ax_tree_fixing` | chrome brave vivaldi |
@@ -994,7 +995,7 @@ do not share settings.
 | `vivaldi.workspaces.link_routes` | vivaldi |
 | `vivaldi.workspaces.list` | vivaldi |
 
-## Chrome family: never synced (766)
+## Chrome family: never synced (765)
 
 | Setting | Registered by | Why |
 |---|---|---|
@@ -1428,7 +1429,6 @@ do not share settings.
 | `safety_hub.unused_site_permissions_revocation.enabled` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `search.google_ai_mode_links_in_split_screen` | opera | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `search.google_ai_mode_on_start_page` | opera | does something to data: deletes, sends or consents, so it is chosen on each computer |
-| `search.suggest_enabled` | chromium chrome edge brave vivaldi opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `search_engines_private.opted_in` | opera operagx | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `session.restore_on_startup` | chromium chrome edge brave vivaldi opera operagx | protected by the browser against outside changes |
 | `session.restore_on_startup_user_urls` | edge | name says secret, identifier, path, window or statistic (`session`) |
@@ -1765,7 +1765,7 @@ do not share settings.
 | `wifi_connection_monitor.simulated_state` | opera | name says secret, identifier, path, window or statistic (`monitor`) |
 | `zero_suggest_related_suggestions.enabled` | edge | does something to data: deletes, sends or consents, so it is chosen on each computer |
 
-## Firefox and Waterfox: shared between both (430)
+## Firefox and Waterfox: shared between both (428)
 
 | Setting | Registered by |
 |---|---|
@@ -1786,7 +1786,6 @@ do not share settings.
 | `browser.bookmarks.toolbarposition` | waterfox |
 | `browser.contentblocking.category` | firefox waterfox |
 | `browser.contentblocking.features.strict` | firefox waterfox |
-| `browser.crashReports.unsubmittedCheck.autoSubmit2` | firefox waterfox |
 | `browser.ctrlTab.sortByRecentlyUsed` | firefox waterfox |
 | `browser.dataFeatureRecommendations.enabled` | firefox waterfox |
 | `browser.discovery.enabled` | firefox waterfox |
@@ -1870,7 +1869,6 @@ do not share settings.
 | `browser.smartwindow.memories.generateFromHistory` | firefox |
 | `browser.smartwindow.model` | firefox |
 | `browser.smartwindow.sidebar.openByDefault` | firefox |
-| `browser.smartwindow.tos.consentTime` | firefox |
 | `browser.startup.homepage` | firefox waterfox |
 | `browser.startup.page` | firefox waterfox |
 | `browser.startup.windowsLaunchOnLogin.enabled` | firefox waterfox |
@@ -2207,15 +2205,17 @@ do not share settings.
 | `waterfox.search.disableAIFeatures` | waterfox |
 | `waterfox.search.suggestions.useProxy` | waterfox |
 
-## Firefox and Waterfox: never synced (16)
+## Firefox and Waterfox: never synced (18)
 
 | Setting | Registered by | Why |
 |---|---|---|
 | `app.normandy.enabled` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
 | `app.shield.optoutstudies.enabled` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
 | `app.update.disable_button.showUpdateHistory` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `browser.crashReports.unsubmittedCheck.autoSubmit2` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
 | `browser.download.dir` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
 | `browser.shell.checkDefaultBrowser` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
+| `browser.smartwindow.tos.consentTime` | firefox | belongs to this computer, changes by itself or is state (policy rule) |
 | `datareporting.healthreport.uploadEnabled` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
 | `datareporting.usage.uploadEnabled` | firefox waterfox | belongs to this computer, changes by itself or is state (policy rule) |
 | `services.sync.cwtsMigrationNotification.dismissed` | firefox | account or sync data |
@@ -2227,6 +2227,12 @@ do not share settings.
 | `services.sync.engine.passwords` | firefox waterfox | account or sync data |
 | `services.sync.engine.prefs` | firefox waterfox | account or sync data |
 | `services.sync.engine.tabs` | firefox waterfox | account or sync data |
+
+# Firefox and the Chrome family
+
+Nothing is shared between them yet. Never matched, being unequal: the font sizes (Firefox keeps them per writing
+system, Chromium for all pages) and spell checking (Firefox checks only multi-line fields at its value 1,
+Chromium all).
 
 # Seen with the real browsers
 

@@ -282,6 +282,7 @@ do not share settings.
 		titles = append(titles, t)
 	}
 	sort.Strings(titles)
+	out.WriteString("\n# Firefox and the Chrome family\n\nNothing is shared between them yet. Never matched, being unequal: the font sizes (Firefox keeps them per writing\nsystem, Chromium for all pages) and spell checking (Firefox checks only multi-line fields at its value 1,\nChromium all).\n")
 	out.WriteString("\n# Seen with the real browsers\n\nLimits that the tables above do not show: listed to share, and yet not (everywhere) arriving.\n")
 	for _, t := range titles {
 		fmt.Fprintf(&out, "\n## %s (%d)\n\n", t, len(observed[t]))

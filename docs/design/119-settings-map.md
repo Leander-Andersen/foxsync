@@ -15,7 +15,9 @@ share each setting, and why not where not.
 - **Not equal: never matched.** Among the rejected: warn before closing tabs (counts and conditions differ), sleeping
   tabs (other steps), tracking protection levels, the start page, the bookmarks bar (Vivaldi hides it everywhere,
   Chromium still shows it on the new tab page), dark mode in Opera (a switch against three choices).
-- Firefox and the Chrome family do not share anything yet.
+- Firefox and the Chrome family do not share anything yet. For a later link between them, translations are only
+  those where both sides mean the same for every value: not the font sizes (Firefox keeps them per writing system,
+  Chromium for all pages) and not spell checking (Firefox's 1 checks only multi-line fields, Chromium all).
 
 ## How a setting travels
 
@@ -36,7 +38,8 @@ A setting whose switching on deletes data, closes or discards things, sends cont
 consent is chosen by a person on the computer it acts on. These never arrive from elsewhere: `chromium_acts.txt` and a
 few words for what a new browser version adds. A default for all sites that allows (other than cookies, JavaScript,
 images, sound, pop-ups) or says "until the browser closes" stays too. What an older agent stored of them is carried on
-unchanged: dropping it would switch it off on that agent's computers. Allow and block decisions per site still travel
+unchanged: dropping it would switch it off on that agent's computers. The same holds for the Firefox settings
+that stopped travelling (`firefox_retired.txt`). Search suggestions keep travelling: they did before. Allow and block decisions per site still travel
 (section 116).
 
 ## What the real browsers showed

@@ -1,0 +1,34 @@
+# Firefox settings that travelled until 0.14.0-b.1 and no longer do (rules of default.json). What is stored of them
+# stays stored: an agent with the older rules would otherwise take them away from its profile (DESIGN section 119).
+browser.smartwindow.tos.consentTime
+browser.crashReports.unsubmittedCheck.autoSubmit2
+helpers.global_mailcap_file
+helpers.global_mime_types_file
+helpers.private_mailcap_file
+helpers.private_mime_types_file
+spellchecker.dictionary_path
+browser.screenshots.dir
+devtools.debugger.project-directory-root
+devtools.netmonitor.har.defaultLogDir
+dom.input.fallbackUploadDir
+view_source.editor.path
+signon.recipes.path
+browser.contentanalysis.pipe_path_name
+security.sandbox.content.read_path_whitelist
+security.sandbox.content.write_path_whitelist
+telemetry.fog.backup.client_id
+browser.newtabpage.activity-stream.newtabWallpapers.customWallpaper.uuid
+browser.newtabpage.activity-stream.discoverystream.topicSelection.onboarding.lastDisplayed
+browser.urlbar.lastUrlbarSearchSeconds
+browser.ml.linkPreview.smokeTest.lastBuildID
+browser.safebrowsing.provider.*.lastupdatetime
+extensions.lastAppBuildId
+network.cookie.validation.lastEpoch
+security.osreauthenticator.password_last_changed_*
+termsofuse.*Date
+extensions.formautofill.*.migration*
+signon.storage.rust.migrationAttempts
+sidebar.newTool.migration.*
+network.cookie.CHIPS.migrateDatabaseTarget
+browser.tabs.verticalTabs.tree.migrated
+browser.urlbar.quicksuggest.migrationVersion

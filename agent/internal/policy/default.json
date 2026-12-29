@@ -12,6 +12,16 @@
       "comment": "credentials (Bitwarden is used)"
     },
     {
+      "match": "pref:browser.smartwindow.tos.consentTime",
+      "target": "exclude",
+      "comment": "a consent of this person on this computer"
+    },
+    {
+      "match": "pref:browser.crashReports.unsubmittedCheck.autoSubmit2",
+      "target": "exclude",
+      "comment": "a consent to send crash reports"
+    },
+    {
       "match": "pref:helpers.global_mailcap_file",
       "target": "exclude",
       "comment": "names a file or folder of this computer"

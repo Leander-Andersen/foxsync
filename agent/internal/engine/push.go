@@ -606,7 +606,7 @@ func (e *Engine) carryBase(m state.Mapping, st *snapshot.Staged, l layerSpec, ma
 		}
 	}
 	if man.Fam == "" { // Chromium prefs have their own rules
-		man.SkipPref = func(name string) bool { return e.Pol.ClassifyPref(name) == policy.Exclude }
+		man.SkipPref = func(name string) bool { return e.Pol.ClassifyPref(name) == policy.Exclude && !policy.RetiredPref(name) }
 		man.SkipFile = func(rel string) bool { return snapshot.Unsynced(e.Pol, rel) }
 	}
 	e.carryHeld(m, l, man, baseM)
