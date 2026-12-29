@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The one careful run of careful.py with the signed release files, from this computer, against a local server.
 
-  python3 -I agent/scripts/windows/careful-run.py --ssh <ssh config> --release <dist/agent of the release> \
+  python3 -I agent/scripts/windows/careful-run.py --ssh <ssh config> --host <alias> --release <dist/agent of the release> \
       --msi <foxsync-<version>.msi> --old <dist/agent of the release before it>
 
 Both folders are signed releases as release.sh leaves them. The server runs here and is reached through the tunnel.
@@ -14,7 +14,7 @@ REPO = os.path.dirname(AGENT)
 ap = argparse.ArgumentParser()
 for name in ("--ssh", "--release", "--msi", "--old"):
     ap.add_argument(name, required=True)
-ap.add_argument("--host", default="devbox")
+ap.add_argument("--host", required=True)
 ap.add_argument("--port", type=int, default=20600)
 A = ap.parse_args()
 W = os.path.expanduser("~/.cache/foxsync-realuse/careful-" + time.strftime("%m%d-%H%M%S"))
@@ -45,7 +45,7 @@ def publish(folder):
     time.sleep(31)   # the Worker keeps the list of releases for 30 s
 
 
-with open("/tmp/foxsync-devbox.lock", "a") as lock:
+with open("/tmp/foxsync-%s.lock" % A.host, "a") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     os.makedirs(W + "/worker")
     old = "%s/%s" % (A.old, manifest(A.old)["version"])
@@ -54,8 +54,8 @@ with open("/tmp/foxsync-devbox.lock", "a") as lock:
     try:
         publish(A.release)
         tunnel = subprocess.Popen(["ssh", *SSH, "-o", "ExitOnForwardFailure=yes", "-N", "-R", "%d:127.0.0.1:%d" % (A.port, A.port), A.host])
-        run(["ssh", *SSH, A.host, "cmd /c mkdir %s\\old" % WIN])
-        for local, name in ((HERE + "/careful.py", "careful.py"), (HERE + "/realbox.py", "realbox.py"), (A.msi, os.path.basename(A.msi)),
+        run(["ssh", *SSH, A.host, "cmd /c mkdir %s\\old %s\\chromium" % (WIN, WIN)])
+        for local, name in ((HERE + "/careful.py", "careful.py"), (HERE + "/realbox.py", "realbox.py"), (HERE + "/chromium/cdp.py", "chromium/cdp.py"), (A.msi, os.path.basename(A.msi)),
                             (old + "/foxsync-windows-amd64.exe", "old/foxsync-windows-amd64.exe"),
                             (old + "/foxsyncw-windows-amd64.exe", "old/foxsyncw-windows-amd64.exe")):
             run(["scp", "-q", *SSH, local, "%s:%s/%s" % (A.host, BOX, name)])

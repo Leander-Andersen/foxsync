@@ -2057,6 +2057,18 @@ func itemKind(kind string) string {
 	return "extension"
 }
 
+// extensionsHead is the first line of a profile's list. Where foxsync installs nothing there is no switch to report.
+func extensionsHead(m state.Mapping, st *engine.StoreStatus) string {
+	how := "installing by itself: off"
+	switch {
+	case st.ListOnly:
+		how = "listed only: foxsync installs none on this system"
+	case st.Auto:
+		how = "installing by itself: on"
+	}
+	return fmt.Sprintf("%s (%s), %s", m.LogicalName, m.Path, how)
+}
+
 func cmdExtensions(e *engine.Engine, args []string, out io.Writer) error {
 	const usage = "usage: foxsync extensions [<local-profile>] [--auto on|off]"
 	fs := flag.NewFlagSet("extensions", flag.ContinueOnError)
@@ -2084,11 +2096,7 @@ func cmdExtensions(e *engine.Engine, args []string, out io.Writer) error {
 		if st == nil {
 			continue
 		}
-		sw := "on"
-		if !st.Auto {
-			sw = "off"
-		}
-		fmt.Fprintf(out, "%s (%s), installing by itself: %s\n", m.LogicalName, m.Path, sw)
+		fmt.Fprintln(out, extensionsHead(m, st))
 		if st.Note != "" {
 			fmt.Fprintln(out, " ", st.Note)
 		}

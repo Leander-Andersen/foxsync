@@ -4,7 +4,9 @@ with no foxsync of its own, with the final release files:
   python -I careful.py <foxsync-<version>.msi> [--server <local test server> --old <folder of the older release>]
 
 With --server (careful-run.py starts it on the other computer, never production) it also connects, syncs one made-up
-Firefox profile, and lets the older version given with --old update itself to this one.
+Firefox profile, then one made-up Chrome and one made-up Edge profile (link, first upload, one download), and lets the
+older version given with --old update itself to this one. The download is an older version made current again, so it
+needs no second computer.
 
 Nothing about Defender is read but its list of detections, and nothing is changed. At the first detection the run stops
 where it is, leaves everything as it is and exits 3. Exit 0: no detection and every step worked; 1: a step failed;
@@ -139,6 +141,33 @@ if pc:
     foxsync("first sync", "sync", "firefox-main")
     wait(300, "the first sync")
 
+
+def chromium(name):
+    """One made-up profile of Chrome or Edge: linked, uploaded, and once written to by a download."""
+    _, udd = pc.chromium_dirs()[name]
+    profile = os.path.join(udd, "Default")
+    pc.in_chromium(name, [["bm_add", [[None, "Example", "https://example.org/"]]]])
+    wait(60, name + " closed")
+    foxsync(name + ": linked", "link", profile, "--new", "Made up " + name)
+    foxsync(name + ": first upload", "sync", profile)
+    wait(120, name + " first upload")
+    lid = next(m["logical_id"] for m in pc.config()["mappings"] if m["family"] == name)
+    first = pc.api(a.server, "GET", "/app/api/profiles/%s/layers/common/snapshots" % lid)["head"]
+    pc.in_chromium(name, [["bm_add", [[None, "Later", "https://example.org/later"]]]])
+    foxsync(name + ": a later upload", "sync", profile)
+    foxsync(name + ": the first version made current again", "make-current", lid, "--layer", "common", "--snapshot", first, "--yes")
+    foxsync(name + ": download", "sync", profile)
+    wait(120, name + " download")
+    tree = pc.in_chromium(name, [["tree"]])[0]
+    ok(name + ": took the download", any(b.endswith("Example") for b in tree) and not any(b.endswith("Later") for b in tree), tree)
+    ok(name + ": starts normally, nothing reset", not pc.was_reset(profile), pc.was_reset(profile))
+    wait(120, name + " started again")
+
+
+if pc:
+    for name in pc.chromium_dirs():
+        chromium(name)
+
 run([os.path.join(DIR, "foxsync.exe"), "quit"], "quit")
 ok("repair", run('msiexec /fomus "%s" /qn /norestart' % got, "repair") == 0)
 wait(120, "the repair")
@@ -146,7 +175,7 @@ ok("uninstall", run('msiexec /x "%s" /qn /norestart' % got, "uninstall") == 0)
 ok("no program and no startup entry left", not os.path.exists(os.path.join(DIR, "foxsync.exe")) and runvalue() is None)
 os.remove(got)
 if pc:
-    lid = next(m["logical_id"] for m in pc.config()["mappings"])
+    lid = next(m["logical_id"] for m in pc.config()["mappings"] if m["family"] == "firefox")
     foxsync("quit before the older version", "quit")
     pc.fresh_state()
     pc.put_programs(a.old)

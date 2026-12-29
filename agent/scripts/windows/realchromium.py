@@ -85,7 +85,7 @@ def one(R, box, programs, fs, name, exe, windir, lindir, key):
     got = box.chrome(exe, udd, [["setpref", SHOW, True], ["setpref", TRACK, True], ["setpref", HOME_BUTTON, True],
                                 ["visit", S + "/policy?w1"], ["cookie_set"], ["wait", 35]])
     home_set = got[2]
-    box.set_pref(profile, DOWNLOADS, r"C:\Users\devbox\made-up-downloads")
+    box.set_pref(profile, DOWNLOADS, box.home_dir + r"\made-up-downloads")
     # what the browser itself keeps over a restart, before foxsync has seen the profile
     kept = box.chrome(exe, udd, [["cookie_get"]])[0] == ["made-up"]
     box.set_site(profile, "example.org", 1.5)
@@ -98,8 +98,12 @@ def one(R, box, programs, fs, name, exe, windir, lindir, key):
     box.look(name + " connect")
     rc, out = w("profiles")
     R.check(name + ": found", rc == 0 and name in out.lower(), out)
-    rc, out = w("link", profile, "--new", "Sync " + name)
-    R.check(name + ": linked", rc == 0, out)
+    # a person's browser is often open: linking it works, and foxsync says what waits until it is closed
+    got = box.chrome(exe, udd, [["foxsync", fs, whome, ["link", profile, "--new", "Sync " + name]], ["foxsync", fs, whome, ["push", profile]]])
+    said = got[0][1] + got[1][1]
+    R.check(name + ": linked while the browser is open", got[0][0] == 0, got[0][1])
+    R.check(name + ": the first upload from an open browser says what waits", got[1][0] == 0 and R.re.search(r"browser closes|is closed", said), said)
+    R.log("%s open: link says %r; upload says %r" % (name, " ".join(got[0][1].split()), " ".join(got[1][1].split())))
     before = box.hashes(profile)
     rc, out = w("push", profile)
     R.check(name + ": upload", rc == 0, out)
