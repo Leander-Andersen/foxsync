@@ -15,7 +15,7 @@ const segs = (t: { now: number; older: number; freeable: number }): Seg[] => [
   { key: "older", label: "Older versions", bytes: t.older, color: "older" },
   { key: "freeable", label: "Clean-up would free", bytes: t.freeable, color: "freeup" },
 ];
-const layerName = (l: string) => (l === "common" ? "Shared by all browsers" : `Only ${familyName(l)}`);
+const layerName = (l: string) => (l === "common" ? "Shared by all browsers" : l === "mapped" ? "Shared by some browsers" : `Only ${familyName(l)}`);
 
 function CleanUp({ s, profile, free, count, onDone }: { s: AccountStorage; profile: string | null; free: number; count: number; onDone: () => void }) {
   if (s.newer_rules) return <p class="impact">A newer foxsync set the backup rules, so this version cleans nothing up.</p>;

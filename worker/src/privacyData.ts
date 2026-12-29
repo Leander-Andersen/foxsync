@@ -6,7 +6,7 @@
  * Raise it when the notice changes in substance (something new is collected, a new reason, a new recipient, a longer
  * time): every person is then shown it again. Not for wording.
  */
-export const PRIVACY_VERSION = 1;
+export const PRIVACY_VERSION = 2;
 
 export type Basis = "contract" | "interest" | "consent" | "legal";
 export const BASIS: Record<Basis, string> = {
@@ -113,6 +113,11 @@ export const ROWS: Row[] = [
     id: "usage", what: "How much storage your account uses, per day, and how many versions were saved today", why: "Storage limits and graphs", basis: "interest",
     where: DB, keep: "Daily figures 400 days; the daily counter 2 days", who: YOU_ADMIN, sealed: "No", gone: "The nightly clean-up, deleting the account",
     tables: ["usage_daily", "commit_counts"],
+  },
+  {
+    id: "costs", what: "What your account uses of the server, per day: numbers of requests, database rows and file operations, the time spent, mails sent and log entries. Numbers only, nothing about what you sync",
+    why: "To see what running the server costs, per account", basis: "interest", where: DB, keep: "Daily figures 13 months", who: "The administrators (and you, in the download of your data)", sealed: "No",
+    gone: "The nightly clean-up, deleting the account", tables: ["usage_counters"],
   },
   {
     id: "rules", what: "Backup rules and groups your profiles belong to, and waiting changes to them", why: "To know which versions to keep", basis: "contract", where: DB,

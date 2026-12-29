@@ -41,6 +41,8 @@ type Mapping struct {
 	// places.sqlite yet). While it is set, a push never derives bookmark changes or tombstones from the profile's
 	// own places.sqlite: that database was not written by foxsync.
 	BookmarksPending bool `json:"bookmarks_pending,omitempty"`
+	// Mapped is set once the profile has synced with the settings map (DESIGN section 119).
+	Mapped bool `json:"settings_map,omitempty"`
 }
 
 // First-transfer intents.

@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "auto_update": true,
   "retention": {
     "keep_all_days": 30,
@@ -10,6 +10,181 @@
       "match": "file:logins.json",
       "target": "exclude",
       "comment": "credentials (Bitwarden is used)"
+    },
+    {
+      "match": "pref:privacy.clearOnShutdown.*",
+      "target": "exclude",
+      "comment": "deletes data when the browser closes"
+    },
+    {
+      "match": "pref:privacy.clearOnShutdown_v2.*",
+      "target": "exclude",
+      "comment": "deletes data when the browser closes"
+    },
+    {
+      "match": "pref:privacy.sanitize.sanitizeOnShutdown",
+      "target": "exclude",
+      "comment": "deletes data when the browser closes"
+    },
+    {
+      "match": "pref:browser.smartwindow.tos.consentTime",
+      "target": "exclude",
+      "comment": "a consent of this person on this computer"
+    },
+    {
+      "match": "pref:browser.crashReports.unsubmittedCheck.autoSubmit2",
+      "target": "exclude",
+      "comment": "a consent to send crash reports"
+    },
+    {
+      "match": "pref:helpers.global_mailcap_file",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:helpers.global_mime_types_file",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:helpers.private_mailcap_file",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:helpers.private_mime_types_file",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:spellchecker.dictionary_path",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:browser.screenshots.dir",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:devtools.debugger.project-directory-root",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:devtools.netmonitor.har.defaultLogDir",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:dom.input.fallbackUploadDir",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:view_source.editor.path",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:signon.recipes.path",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:browser.contentanalysis.pipe_path_name",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:security.sandbox.content.read_path_whitelist",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:security.sandbox.content.write_path_whitelist",
+      "target": "exclude",
+      "comment": "names a file or folder of this computer"
+    },
+    {
+      "match": "pref:telemetry.fog.backup.client_id",
+      "target": "exclude",
+      "comment": "an id of this computer or profile"
+    },
+    {
+      "match": "pref:browser.newtabpage.activity-stream.newtabWallpapers.customWallpaper.uuid",
+      "target": "exclude",
+      "comment": "an id of this computer or profile"
+    },
+    {
+      "match": "pref:browser.newtabpage.activity-stream.discoverystream.topicSelection.onboarding.lastDisplayed",
+      "target": "exclude",
+      "comment": "a point in time or a build, changes by itself"
+    },
+    {
+      "match": "pref:browser.urlbar.lastUrlbarSearchSeconds",
+      "target": "exclude",
+      "comment": "a point in time or a build, changes by itself"
+    },
+    {
+      "match": "pref:browser.ml.linkPreview.smokeTest.lastBuildID",
+      "target": "exclude",
+      "comment": "a point in time or a build, changes by itself"
+    },
+    {
+      "match": "pref:browser.safebrowsing.provider.*.lastupdatetime",
+      "target": "exclude",
+      "comment": "a point in time or a build, changes by itself"
+    },
+    {
+      "match": "pref:extensions.lastAppBuildId",
+      "target": "exclude",
+      "comment": "a point in time or a build, changes by itself"
+    },
+    {
+      "match": "pref:network.cookie.validation.lastEpoch",
+      "target": "exclude",
+      "comment": "a point in time or a build, changes by itself"
+    },
+    {
+      "match": "pref:security.osreauthenticator.password_last_changed_*",
+      "target": "exclude",
+      "comment": "a point in time or a build, changes by itself"
+    },
+    {
+      "match": "pref:termsofuse.*Date",
+      "target": "exclude",
+      "comment": "a point in time or a build, changes by itself"
+    },
+    {
+      "match": "pref:extensions.formautofill.*.migration*",
+      "target": "exclude",
+      "comment": "how far this profile's own upgrade came"
+    },
+    {
+      "match": "pref:signon.storage.rust.migrationAttempts",
+      "target": "exclude",
+      "comment": "how far this profile's own upgrade came"
+    },
+    {
+      "match": "pref:sidebar.newTool.migration.*",
+      "target": "exclude",
+      "comment": "how far this profile's own upgrade came"
+    },
+    {
+      "match": "pref:network.cookie.CHIPS.migrateDatabaseTarget",
+      "target": "exclude",
+      "comment": "how far this profile's own upgrade came"
+    },
+    {
+      "match": "pref:browser.tabs.verticalTabs.tree.migrated",
+      "target": "exclude",
+      "comment": "how far this profile's own upgrade came"
+    },
+    {
+      "match": "pref:browser.urlbar.quicksuggest.migrationVersion",
+      "target": "exclude",
+      "comment": "how far this profile's own upgrade came"
     },
     {
       "match": "pref:browser.migration.waterfox_version",
@@ -1437,6 +1612,11 @@
     {
       "match": "pref:*on_restart*",
       "target": "exclude"
+    },
+    {
+      "match": "pref:ntp.background_image.darkIcons",
+      "target": "exclude",
+      "comment": "Edge works it out from the picture, changes by itself"
     }
   ]
 }

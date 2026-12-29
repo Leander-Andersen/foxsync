@@ -1,7 +1,7 @@
 import type { AuditAction } from "./auditActions";
 
 /** Layers: the shared one and one native layer per browser (Firefox family, then the Chromium family). */
-export const LAYERS = ["common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx"] as const;
+export const LAYERS = ["common", "firefox", "waterfox", "chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx", "mapped"] as const;
 /** Browser families a synced profile can belong to (profiles.family; NULL = gecko). */
 export const PROFILE_FAMILIES = ["gecko", "chromium"] as const;
 export type Layer = (typeof LAYERS)[number];
@@ -211,7 +211,7 @@ export const APP_CSP =
 export const PLAIN_CSP = "default-src 'none'; frame-ancestors 'none'";
 
 /** Layers of the Chromium family (every browser layer that is not Firefox or Waterfox). */
-export const CHROMIUM_LAYERS: readonly string[] = ["chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx"];
+export const CHROMIUM_LAYERS: readonly string[] = ["chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx", "mapped"];
 
 /** Whether the layer may be written for a profile of the family (profiles.family: NULL / "gecko" or "chromium"). */
 export function layerFitsFamily(layer: string, family: string | null): boolean {

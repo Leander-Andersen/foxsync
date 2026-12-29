@@ -568,7 +568,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 		}
 		var target []state.Mapping
 		for _, m := range ms {
-			if snap.Layer == "common" || snap.Layer == m.Family {
+			if snap.Layer == "common" || snap.Layer == m.Family || snap.Layer == policy.Mapped {
 				target = append(target, m)
 			}
 		}
@@ -705,7 +705,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 }
 
-func validLayer(l string) bool { return l == policy.Common || validFamily(l) }
+func validLayer(l string) bool { return l == policy.Common || l == policy.Mapped || validFamily(l) }
 func hasHead(heads map[string]*string) bool {
 	for _, h := range heads {
 		if h != nil {

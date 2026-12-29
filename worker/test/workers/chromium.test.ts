@@ -114,6 +114,29 @@ describe("the Chromium browser family (migration 0018)", () => {
   });
 });
 
+describe("the mapped layer (settings some browsers share)", () => {
+  it("is listed, counted, has versions and goes with the profile; a Firefox profile takes none", async () => {
+    const d = await enrollDevice("mapped");
+    await ensureKey(d);
+    const made = await jsonOf(await call("/api/profiles", { method: "POST", token: d.access, headers: NEW, json: { name: "Cr", family: "chromium" } }));
+    const pid = made.id as string;
+    expect((await commit(d, pid, "mapped", null)).status).toBe(201);
+    expect((await commit(d, await newProfile(d, "Fx"), "mapped", null)).status).toBe(400);
+    const listed = (await jsonOf(await call("/api/profiles", { token: d.access, headers: NEW }))).profiles.find((x: any) => x.id === pid);
+    expect(listed.heads.mapped).toMatch(/^[0-9A-Z]{26}$/);
+    const layer = (await jsonOf(await call("/app/api/overview", { as: USER }))).profiles.find((x: any) => x.id === pid).layers.mapped;
+    expect(layer).toMatchObject({ head: listed.heads.mapped, size: 10, commits: 1 });
+    const versions = await jsonOf(await call(`/app/api/profiles/${pid}/layers/mapped/snapshots`, { as: USER }));
+    expect(versions.snapshots.map((x: any) => x.id)).toContain(listed.heads.mapped);
+    const db = (env as unknown as Cloudflare.Env).DB;
+    const rows = async () => (await db.prepare("SELECT COUNT(*) AS n FROM snapshots WHERE profile_id = ?1 AND layer = 'mapped'").bind(pid).first<{ n: number }>())!.n;
+    expect(await rows()).toBe(1);
+    expect((await call(`/app/api/profiles/${pid}`, { method: "PATCH", as: USER, json: { deleted: true } })).status).toBe(200);
+    expect((await call(`/app/api/profiles/${pid}`, { method: "DELETE", as: USER, json: {} })).status).toBe(200);
+    expect(await rows()).toBe(0);
+  });
+});
+
 describe("migration 0018 keeps the data of the tables it rebuilds", () => {
   it("rows, indexes and columns survive", async () => {
     const db = (env as unknown as Cloudflare.Env).DB;

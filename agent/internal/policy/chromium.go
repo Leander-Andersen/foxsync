@@ -81,7 +81,7 @@ func (p *Policy) ClassifyChromiumFile(rel string) Result {
 }
 
 // ClassifyChromiumPref classifies a setting (dotted path of the Preferences file): the layer it travels in, or exclude.
-// The hard block list wins, then the policy's first pref: rule; what neither says travels, in the shared layer when the
+// The hard block list (ChromiumActs included) wins, then the policy's first pref: rule; what neither says travels, in the shared layer when the
 // name is Chromium's own and else only between the same browser (DESIGN section 118). The value is judged separately
 // (ChromiumValueBlocked).
 func (p *Policy) ClassifyChromiumPref(name string) string {
@@ -89,7 +89,7 @@ func (p *Policy) ClassifyChromiumPref(name string) string {
 		return Exclude
 	}
 	rules := p.chromiumRules()
-	if r, _ := firstRule(rules, "pref", name); r != nil && r.glob != "*" {
+	if r, _ := firstRule(rules, "pref", name); r != nil && r.glob != "*" && !(chromiumFreed[name] && r.Target == Exclude && strings.Contains(r.glob, "*")) {
 		return r.Target // "pref:*" closed the safe list of policies before version 3: it says nothing about this agent
 	}
 	if ChromiumShared(name) {

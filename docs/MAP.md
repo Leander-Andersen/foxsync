@@ -42,6 +42,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | Windows: MSI for one person, starting at sign-in, the icon | `packaging/windows/foxsync-user.wxs`, `internal/service/startup*.go`, `cmd/foxsync/{msi,visible}.go`, `ui/src/views/SignIn.tsx` | 120 |
 | Chromium family | `internal/chromium`, `snapshot/chromium.go`, `policy/chromium.go` | 53 |
 | which Chromium settings travel (block list, layers) | `policy/chromium_block.go`, `policy/chromium_names.txt`, `pref:` rules | 118 |
+| settings map between browsers (translations, `mapped` layer) | `policy/settings_map.json`, `snapshot/mapped.go`, `scripts/settingsmap/` | 119 |
 | extensions from a store that install themselves | `engine/store.go`, `snapshot/store.go`, `state/store.go` | 112 |
 | zoom and site permissions (Chrome family) | `snapshot/sites.go` | 116 |
 | history of other browsers | `engine/historyother.go`, `chromium/history_import.go`, `state/historyother.go` | 115 |
@@ -65,6 +66,7 @@ is the index of all sections. It grew by release: a later section wins over an e
 | a release for Linux only (no Windows programs) | `worker/src/{target,agent,setupFiles}.ts`, `release.sh --linux-only`, `ui/src/linuxonly.tsx`; `scripts/e2e-linuxonly.sh` | 107 |
 | privacy notice, "I have read it", download of own data; a new table needs a row | `worker/src/{privacy,privacyData}.ts`, `routes/privacy.ts`, `ui/src/views/privacy.tsx`, `internal/{api,localui}/privacy.go`, `cmd/foxsync/privacy.go`; `scripts/e2e-privacy.sh` | 113 |
 | time limits (audit 12 months, removed computers 90 days), deleting one's own account | `worker/src/{retire,accountDelete,deleteCode}.ts`, `routes/deletion.ts`, `ui/src/views/privacy.tsx`; `test/workers/limits.test.ts` | 117 |
+| what the server costs: counting per account, the price table, Admin > Costs | `worker/src/{meter,prices,costs}.ts`, `routes/costs.ts`, `ui/src/views/admin/Costs.tsx`, `cmd/foxsync/admin_costs.go`; `scripts/{e2e-costs.sh,check-costs.py}`; a new binding must be wrapped in `meter.ts` | 121 |
 | database | `worker/migrations` (applied by the Worker itself) | 15 |
 
 ## Checks

@@ -423,6 +423,7 @@ function LayersPanel({ p }: { p: ProfileInfo }) {
     opera: "Opera only",
     operagx: "Opera GX only",
     edge: "Edge only",
+    mapped: "Settings that some browsers share under a name of their own",
   };
   return (
     <section class="block" aria-label="Parts">
