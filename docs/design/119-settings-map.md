@@ -30,11 +30,21 @@ share each setting, and why not where not.
 - On the first sync with the map, where two browsers that now share a choice had chosen differently, one value wins:
   what the profile already agreed on, else what arrives first. The apply backs the profile up.
 
+## Settings that act
+
+A setting whose switching on deletes data, closes or discards things, sends content or tabs to a service, or gives a
+consent is chosen by a person on the computer it acts on. These never arrive from elsewhere: `chromium_acts.txt` and a
+few words for what a new browser version adds. A default for all sites that allows (other than cookies, JavaScript,
+images, sound, pop-ups) or says "until the browser closes" stays too. What an older agent stored of them is carried on
+unchanged: dropping it would switch it off on that agent's computers. Allow and block decisions per site still travel
+(section 116).
+
 ## What the real browsers showed
 
 Not every shared setting arrives everywhere: some are kept by the browser outside the profile, guarded against outside
-changes, or put back at start; Waterfox keeps four values of its own; four names did not arrive in the browser run and
-are not explained yet. All are listed at the end of SETTINGS.md (`testdata/observed.json`, updated by hand).
+changes, or put back at start; Waterfox locks three values of its own. All are listed at the end of SETTINGS.md
+(`testdata/observed.json`, from the last run). A browser that held nothing of the `mapped` layer did not take it at
+all; it does now.
 
 ## Blocked, and freed
 
