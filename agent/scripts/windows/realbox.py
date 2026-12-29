@@ -379,11 +379,22 @@ class Computer:
         return {"chrome": [r"C:\Program Files\Google\Chrome\Application\chrome.exe", os.path.join(local, "Google", "Chrome", "User Data")],
                 "edge": [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", os.path.join(local, "Microsoft", "Edge", "User Data")]}
 
+    def close_browser(self, name):
+        """Ends this account's Chrome or Edge: asked first, then ended."""
+        image = os.path.basename(self.chromium_dirs()[name][0])
+        mine = "USERNAME eq %s\\%s" % (os.environ["COMPUTERNAME"], os.environ["USERNAME"])
+        for force in ([], ["/F"]):
+            subprocess.run(["taskkill", "/T", "/IM", image, "/FI", mine, *force], capture_output=True)
+            time.sleep(5)
+        return True
+
     def in_chromium(self, name, steps):
         """Steps in this account's Chrome or Edge profile. The browser lets no program drive it in its own place, so the
         made-up profile is filled elsewhere and put where the browser keeps it; the first call makes it."""
         exe, udd = self.chromium_dirs()[name]
         away = os.path.join(os.environ["TEMP"], "foxsync-made-up-" + name)
+        # the browser may be open: foxsync's own page opens in the computer's default browser
+        self.close_browser(name)
         if os.path.exists(udd):
             move(udd, away)
         try:
