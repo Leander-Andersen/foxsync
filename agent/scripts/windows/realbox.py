@@ -248,6 +248,10 @@ class Computer:
             os.environ.clear()
             os.environ.update(keep)
 
+    def chrome_foxsync(self, b, fs, home, args):
+        """foxsync while the browser is open."""
+        return self.run(*args, exe=fs, more={"FOXSYNC_HOME": home})
+
     def chrome_bm_add(self, b, items):
         return b.add(items)
 
