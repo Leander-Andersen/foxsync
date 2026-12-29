@@ -17,6 +17,9 @@
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer foxsync is already installed."/>
 
     <Property Id="REBOOT" Value="ReallySuppress"/>
+    <!-- a 0.13 program that runs in the background cannot be asked to close: with the Restart Manager a quiet install
+         over it gives up (1601); without it the files are put in place and Windows may say a restart is wanted -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
     <Property Id="ARPNOMODIFY" Value="1"/>
     <Icon Id="foxsync.ico" SourceFile="$(var.Stage)/foxsync.ico"/>
     <Property Id="ARPPRODUCTICON" Value="foxsync.ico"/>

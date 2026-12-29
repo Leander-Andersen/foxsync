@@ -171,6 +171,7 @@ def check_user_msi(msi, programs, version, tmp):
     need(prop.get("ProductCode") == "{%s}" % n["USERPRODUCTCODE"], "user msi: the product code is not the one of this version")
     need(prop.get("ALLUSERS", "") == "", "user msi: installs for all users")
     need(prop.get("REBOOT") == "ReallySuppress", "user msi: a restart is not suppressed")
+    need(prop.get("MSIRESTARTMANAGERCONTROL") == "Disable", "user msi: a quiet install over a running older version gives up")
     need("SERVER" in prop.get("SecureCustomProperties", "").split(";") and "SERVER" not in prop, "user msi: SERVER")
     summary = run("msiinfo", "suminfo", msi)
     need("Template: x64;1033" in summary, "user msi: not a 64-bit package")

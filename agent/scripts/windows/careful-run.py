@@ -15,7 +15,7 @@ ap = argparse.ArgumentParser()
 for name in ("--ssh", "--release", "--msi", "--old"):
     ap.add_argument(name, required=True)
 ap.add_argument("--host", default="devbox")
-ap.add_argument("--port", type=int, default=36600)
+ap.add_argument("--port", type=int, default=20600)
 A = ap.parse_args()
 W = os.path.expanduser("~/.cache/foxsync-realuse/careful-" + time.strftime("%m%d-%H%M%S"))
 BOX = "fxreal/" + os.path.basename(W)
