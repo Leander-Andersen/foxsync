@@ -95,7 +95,7 @@ export function Banner({ level, title, children }: { level: "ok" | "warn" | "bad
         {children && <div class="d">{children}</div>}
         {level === "bad" && (
           <div class="report-link">
-            <ReportThis text={title} />
+            <ReportThis text={typeof children === "string" ? `${title}: ${children}` : title} />
           </div>
         )}
       </div>
@@ -467,7 +467,9 @@ export function ConfirmDialog(p: ConfirmProps) {
         {err && (
           <div class="banner bad" role="alert">
             <IconAlert />
-            <div class="d">{err}</div>
+            <div class="d">
+              {err} <ReportThis text={err} />
+            </div>
           </div>
         )}
       </div>
