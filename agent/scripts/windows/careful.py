@@ -168,6 +168,8 @@ if pc:
     for name in pc.chromium_dirs():
         chromium(name)
 
+# asked for now: the uninstall below takes the program away, and the older version is linked to the same synced profile
+lid = pc and next(m["logical_id"] for m in pc.config()["mappings"] if m["family"] == "firefox")
 run([os.path.join(DIR, "foxsync.exe"), "quit"], "quit")
 ok("repair", run('msiexec /fomus "%s" /qn /norestart' % got, "repair") == 0)
 wait(120, "the repair")
@@ -175,8 +177,6 @@ ok("uninstall", run('msiexec /x "%s" /qn /norestart' % got, "uninstall") == 0)
 ok("no program and no startup entry left", not os.path.exists(os.path.join(DIR, "foxsync.exe")) and runvalue() is None)
 os.remove(got)
 if pc:
-    lid = next(m["logical_id"] for m in pc.config()["mappings"] if m["family"] == "firefox")
-    foxsync("quit before the older version", "quit")
     pc.fresh_state()
     pc.put_programs(a.old)
     log("an older installation: " + pc.version())

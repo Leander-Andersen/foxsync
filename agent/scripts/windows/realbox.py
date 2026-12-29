@@ -485,6 +485,9 @@ class Computer:
     def clear(self):
         """Puts aside (never deletes) what this run made: profiles, settings and state of foxsync."""
         os.makedirs(self.aside, exist_ok=True)
+        for n, (_, u) in self.chromium_dirs().items():
+            if os.path.exists(u):
+                self.close_browser(n)
         for n, p in [("firefox", self.roots["firefox"]), ("waterfox", self.roots["waterfox"]),
                      ("settings", os.path.join(os.environ["APPDATA"], "foxsync")), ("state", self.dir)] + [(n, u) for n, (_, u) in self.chromium_dirs().items()]:
             if os.path.exists(p):
