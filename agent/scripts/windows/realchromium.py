@@ -22,7 +22,7 @@ SHOW, HOME_BUTTON, DOWNLOADS = "bookmark_bar.show_on_all_tabs", "browser.show_ho
 def switched_on(R):
     """A copy of the tree with the one switch set, and its programs."""
     tree = R.W + "/chromium-tree"
-    shutil.copytree(R.REPO + "/agent", tree + "/agent", ignore=shutil.ignore_patterns("bin", "dist"))
+    shutil.copytree(R.REPO + "/agent", tree + "/agent", ignore=lambda d, names: {"bin", "dist"} & set(names) if d == R.REPO + "/agent" else set())
     path = tree + "/agent/internal/discover/chromium.go"
     with open(path) as f:
         text = f.read()
