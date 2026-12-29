@@ -422,6 +422,23 @@ def old_updates(box, lin):
         box.look("update from 0.13.0-b.3, task " + state)
         box.run("quit")
         box.stop_all()
+    # the new MSI installed quietly over an old install whose background sync runs (that one has no `quit`)
+    ran(lin, "hold the old version where it is", "update-target", "--set", OLD)
+    box.put_programs(box.exes[OLD])
+    box.run("install-service")
+    box.task("enable")
+    box.spawn("daemon")
+    time.sleep(8)
+    was, pids = box.version(), sorted(p for _, p in box.procs())
+    rc = box.msiexec("/i", box.msis[NEWER])
+    time.sleep(90)
+    now = sorted(p for _, p in box.procs())
+    check("quiet MSI over a running 0.13.0-b.3: installed, and the background sync is the new one",
+          OLD in was and rc in (0, 3010) and NEWER in box.version() and now and not set(now) & set(pids),
+          "was %s; rc=%s; now %s; processes %s -> %s; startup %s" % (was, rc, box.version(), pids, now, box.startup()))
+    box.look("quiet MSI over the old version")
+    box.run("quit")
+    box.stop_all()
 
 
 def chromium_part(box, built):
