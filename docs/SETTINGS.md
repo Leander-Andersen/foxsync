@@ -121,7 +121,7 @@ do not share settings.
 | `webkit.webprefs.tabs_to_links` | opera operagx |
 | `webrtc.ip_handling_policy` | brave opera operagx |
 
-## Chrome family: shared between the browsers that have it (215)
+## Chrome family: shared between the browsers that have it (214)
 
 | Setting | Shared between |
 |---|---|
@@ -140,7 +140,6 @@ do not share settings.
 | `browser_sidebar.panel_enabled.bookmarks` | opera operagx |
 | `clipboard_hijack_guard.enabled` | opera operagx |
 | `clipboard_injection_guard.enabled` | opera operagx |
-| `continue_on_mixed.enabled` | opera operagx |
 | `continue_on_mixed.similar_products_enabled` | opera operagx |
 | `continue_on_mixed.special_deals_enabled` | opera operagx |
 | `continue_shopping.amazon_folded` | opera operagx |
@@ -995,7 +994,7 @@ do not share settings.
 | `vivaldi.workspaces.link_routes` | vivaldi |
 | `vivaldi.workspaces.list` | vivaldi |
 
-## Chrome family: never synced (765)
+## Chrome family: never synced (766)
 
 | Setting | Registered by | Why |
 |---|---|---|
@@ -1154,6 +1153,7 @@ do not share settings.
 | `contextual_tasks.share_open_tabs_every_thread` | chromium chrome brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `contextual_tasks.site_exclusions` | chromium chrome brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
 | `contextual_tasks.smart_tab_sharing_settings` | chromium chrome brave vivaldi | does something to data: deletes, sends or consents, so it is chosen on each computer |
+| `continue_on_mixed.enabled` | opera operagx | noise: changes by itself or is state (policy rule `continue_on_mixed.*`) |
 | `continue_on_mixed.filter.last_selected` | opera operagx | noise: changes by itself or is state (policy rule `*last_*`) |
 | `continue_on_mixed.filter.selection_reset_timestamp` | opera operagx | noise: changes by itself or is state (policy rule `*timestamp*`) |
 | `continue_on_mixed.folded` | opera operagx | noise: changes by itself or is state (policy rule `continue_on_mixed.*`) |
@@ -2238,10 +2238,9 @@ Chromium all).
 
 Limits that the tables above do not show: listed to share, and yet not (everywhere) arriving.
 
-## Arrives in the file, and the browser puts its own value back when it starts (seen in some browsers) (7)
+## Arrives in the file, and the browser puts its own value back when it starts (seen in some browsers) (6)
 
 - `bookmark_bar.show_on_all_tabs`
-- `continue_on_mixed.enabled`
 - `https_only_mode_enabled`
 - `translate.enabled`
 - `ui.dark_skin`

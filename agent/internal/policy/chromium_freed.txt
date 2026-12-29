@@ -10,7 +10,6 @@ browser.hovercard.memory_usage_enabled
 browser.pin_split_tab_button
 browser.show_toolbar_history_button
 browser.spawn_ntp_on_last_tab
-continue_on_mixed.enabled
 continue_on_mixed.similar_products_enabled
 continue_on_mixed.special_deals_enabled
 credentials_enable_passwordgeneration

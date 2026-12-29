@@ -34,7 +34,6 @@
  ],
  "Arrives in the file, and the browser puts its own value back when it starts (seen in some browsers)": [
   "bookmark_bar.show_on_all_tabs",
-  "continue_on_mixed.enabled",
   "https_only_mode_enabled",
   "translate.enabled",
   "ui.dark_skin",
