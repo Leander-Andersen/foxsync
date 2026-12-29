@@ -236,7 +236,9 @@ class Computer:
         if self.home:   # the browser started here keeps to the run's folder
             os.environ.update(self.extra, XDG_CONFIG_HOME=os.path.join(self.extra["HOME"], ".config"))
         try:
-            b = cdp.Browser(exe, udd, ["--headless=new", "--disable-gpu"])
+            # Vivaldi's own window is a page of its own, which does not come up headless; on Windows it runs without the
+            # flag also where nobody sees a desktop
+            b = cdp.Browser(exe, udd, ["--disable-gpu"] if "vivaldi.exe" in exe else ["--headless=new", "--disable-gpu"])
             try:
                 time.sleep(4)
                 return [getattr(self, "chrome_" + s[0])(b, *s[1:]) for s in steps]

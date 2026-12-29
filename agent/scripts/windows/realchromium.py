@@ -84,6 +84,7 @@ def one(R, box, programs, fs, name, exe, windir, lindir, key):
     box.chrome(exe, udd, [["bm_add", [["Work", "Example åø", "https://example.org/a"], [None, "Docs", "https://example.org/docs"], ["other", "Other", "https://example.net/"]]]])
     got = box.chrome(exe, udd, [["setpref", SHOW, True], ["setpref", TRACK, True], ["setpref", HOME_BUTTON, True],
                                 ["visit", S + "/policy?w1"], ["cookie_set"], ["wait", 35]])
+    home_set = got[2]
     box.set_pref(profile, DOWNLOADS, r"C:\Users\devbox\made-up-downloads")
     # what the browser itself keeps over a restart, before foxsync has seen the profile
     kept = box.chrome(exe, udd, [["cookie_get"]])[0] == ["made-up"]
@@ -133,7 +134,8 @@ def one(R, box, programs, fs, name, exe, windir, lindir, key):
     got = box.chrome(exe, udd, [["tree"], ["getpref", SHOW], ["getpref", TRACK], ["getpref", HOME_BUTTON], ["getpref", DOWNLOADS], ["cookie_get"]])
     R.check(name + ": bookmarks Linux -> Windows", any(b.endswith("Back") for b in got[0]) and any("Example åø" in b for b in got[0]), got[0])
     R.check(name + ": settings Linux -> Windows", got[1] is True and got[2] is False, got[1:3])
-    R.check(name + ": own home button and download folder untouched", got[3] is True and "made-up-downloads" in str(got[4]), got[3:5])
+    # Opera has no such home button to set: then only the folder is looked at
+    R.check(name + ": own home button and download folder untouched", (got[3] is True or not home_set) and "made-up-downloads" in str(got[4]), got[3:5])
     if kept:
         R.check(name + ": the made-up sign-in cookie is still there", got[5] == ["made-up"], got[5])
     else:
