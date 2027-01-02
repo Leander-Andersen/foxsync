@@ -7,7 +7,45 @@ version: 2
 updates:
   - package-ecosystem: "npm"
     directory: "/"
+    target-branch: "development"
+
     schedule:
       interval: "cron"
       cronjob: "0 6 * * *"
       timezone: "Europe/Oslo"
+
+    open-pull-requests-limit: 10
+
+    labels:
+      - "dependencies"
+
+    groups:
+      major-updates:
+        patterns:
+          - "*"
+        update-types:
+          - "major"
+
+      minor-updates:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+
+      patch-updates:
+        patterns:
+          - "*"
+        update-types:
+          - "patch"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "development"
+
+    schedule:
+      interval: "weekly"
+
+    groups:
+      workflow-updates:
+        patterns:
+          - "*"
