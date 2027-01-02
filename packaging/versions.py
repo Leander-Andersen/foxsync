@@ -28,6 +28,7 @@ def numbers(version):
         # the File table's version: always at or above the program's own resource (x.y.z.N, the release x.y.z.0)
         "FILEVERSION": f"{triple}.{order}",
         "PRODUCTCODE": guid("product:" + version),
+        "USERPRODUCTCODE": guid("user-product:" + version),
         "BUILDCOMPONENT": guid("build:" + triple),
         "DEBVERSION": version.replace("-", "~"),
     }

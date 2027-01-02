@@ -20,6 +20,7 @@ import (
 	"foxsync/internal/diag"
 	"foxsync/internal/discover"
 	"foxsync/internal/platform"
+	"foxsync/internal/policy"
 	"foxsync/internal/service"
 	"foxsync/internal/state"
 )
@@ -174,7 +175,8 @@ func Check(env Env) Report {
 	case !running:
 		add(SyncStopped, "", 0, "Background sync is not running.", "Repair starts it.", ActRepair)
 	}
-	if on, _ := env.Autostart(); on == "" && !optOut {
+	quiet := env.GOOS == "windows" && service.Unwanted(st.Env)
+	if on, _ := env.Autostart(); on == "" && !optOut && !quiet {
 		add(AutostartOff, "", 0, "foxsync does not start when you sign in.", "Repair puts that back.", ActRepair)
 	}
 	if q := st.QuotaNote(now, 25*time.Hour); q != nil {
@@ -277,7 +279,7 @@ func checkProfiles(st *state.State, cfg *state.Config, note state.HealthNote, no
 		if c.Conflicts > 0 {
 			add(ProfileConflict, "", 0, fmt.Sprintf("%q has conflicts to choose.", name), "Open Conflicts.", "")
 		}
-		for _, layer := range []string{"common", m.Family} {
+		for _, layer := range policy.LayerNames(m.Family) {
 			if slices.ContainsFunc(st.Skipped(m.Key(), layer), func(w string) bool { return strings.HasPrefix(w, "not sent yet: ") }) {
 				add(ProfileUnsent, "", 0, fmt.Sprintf("Part of %q has not been sent yet.", name), "Close "+browser+" and foxsync sends it.", "")
 				break
@@ -358,7 +360,7 @@ func versionOf(path string) string {
 // cachedAutostart: on Windows the answer takes a program run, so it is kept for some minutes.
 func cachedAutostart(st *state.State, goos string) (on, off string) {
 	query := func() (string, string) { return service.AutostartState(st.Env, goos, service.QueryTask) }
-	if goos != "windows" {
+	if goos != "windows" || service.InstalledMethod(st.Env) == service.Startup { // the registry is read at once
 		return query()
 	}
 	cache.Lock()

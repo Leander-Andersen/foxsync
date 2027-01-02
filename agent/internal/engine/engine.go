@@ -226,9 +226,16 @@ func (e *Engine) policyRejected(reason string) {
 	e.warnf("the server's policy was not used (%s); keeping the last good signed policy, else the built-in one", reason)
 }
 
-// Layers of a mapping: the shared common layer and the browser family's native layer.
+// Layers of a mapping: the shared common layer, the browser family's native layer and, for a browser that shares
+// settings of its own name with others, the mapped layer (DESIGN section 119).
 func layersOf(m state.Mapping) []layerSpec {
-	return []layerSpec{{"common", policy.Common}, {m.Family, policy.Native}}
+	// The shared layers go first: what they take from the browser is judged against the own layer as last synced,
+	// which the push of that layer moves on.
+	l := []layerSpec{{"common", policy.Common}}
+	if policy.HasMapped(m.Family) {
+		l = append(l, layerSpec{policy.Mapped, policy.Mapped})
+	}
+	return append(l, layerSpec{m.Family, policy.Native})
 }
 
 type layerSpec struct{ Name, Target string }

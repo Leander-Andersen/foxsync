@@ -1,7 +1,8 @@
 # foxsync
 
-Self-hosted, end-to-end encrypted sync of full Firefox and Waterfox profiles to your own
-Cloudflare Worker, with a profile manager. Linux-first.
+Self-hosted, end-to-end encrypted sync of browser profiles to your own Cloudflare Worker, with a profile manager.
+Linux-first; Firefox, Waterfox and the Chrome family (Chromium, Chrome, Edge, Brave, Vivaldi, Opera, Opera GX), on Linux
+and Windows. On Windows the extensions of the Chrome family are listed only: you install them yourself.
 
 - `worker/`: Cloudflare Worker (API, installer, agent hosting, GUI)
 - `agent/`: Go agent (static binary for linux amd64/arm64/armv7)
@@ -20,8 +21,8 @@ There is no public foxsync server. You use the server of your company or organis
   server has the download for Windows and Linux and the steps for your computer.
 - **You want your own:** see [Deploying](#deploying).
 
-The installers check the release signature before anything is put in place, need no administrator rights, and foxsync
-keeps itself up to date from signed releases (`foxsync update`). The Windows program is not code-signed (see
+No administrator rights are needed (the Debian package aside), and foxsync keeps itself up to date from signed releases
+(`foxsync update`). Trying a test build on Windows: read [docs/before-you-test.md](docs/before-you-test.md) first. The Windows program is not code-signed (see
 docs/DESIGN.md section 52).
 
 Useful commands: `foxsync status`, `foxsync profiles`, `foxsync sync`, `foxsync update --check`,
@@ -35,11 +36,11 @@ conflicts. It changes nothing. Exit status 0: everything is fine, 1: warnings on
 `foxsync doctor --json` prints the same as machine-readable JSON (schema in docs/DESIGN.md section 60);
 `--profile <name>` looks at one profile.
 
-For help with a computer where foxsync does not behave, one line also looks at what the program cannot see itself (every
+For help with a Linux computer where foxsync does not behave, one line also looks at what the program cannot see itself (every
 copy of foxsync on PATH, what is running and how it was started, what starts it at login, the installed browsers) and
 writes a report file to paste.
 
-The website of your server shows the line to run (`/doctor.sh` for Linux, `/doctor.ps1` for Windows).
+The line is your server's `/doctor.sh`. On Windows, run the installed program's own check instead: `%LOCALAPPDATA%\foxsync\foxsync.exe doctor`.
 
 ## Diagnostics
 

@@ -30,7 +30,7 @@ func oursWindows(sess *state.UISession) bool {
 		return false
 	}
 	img, err := platform.ImageName(sess.PID)
-	if err != nil || !exeLooksOurs(img) {
+	if err != nil || !(exeLooksOurs(img) || installerMoved(img)) {
 		return false
 	}
 	me := platform.CurrentUserSID()

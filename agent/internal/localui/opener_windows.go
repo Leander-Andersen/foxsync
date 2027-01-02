@@ -2,18 +2,21 @@
 
 package localui
 
-import (
-	"os/exec"
-	"syscall"
-)
+import "golang.org/x/sys/windows"
 
 // hasDisplay: a logged-in Windows session always has a desktop.
 func hasDisplay() bool { return true }
 
-// OpenCommand is the command that opens target in the user's default browser. rundll32 hands the address to the
-// shell without going through cmd.exe, so characters like & in it need no quoting.
-func OpenCommand(target string) (*exec.Cmd, error) {
-	c := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", target)
-	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	return c, nil
+// openURL asks the shell to open target in the person's default browser, as a click on a link does: no program of ours
+// or of Windows is started for it.
+func openURL(target string) error {
+	verb, err := windows.UTF16PtrFromString("open")
+	if err != nil {
+		return err
+	}
+	to, err := windows.UTF16PtrFromString(target)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, verb, to, nil, nil, windows.SW_SHOWNORMAL)
 }

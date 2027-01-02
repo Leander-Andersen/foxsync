@@ -27,4 +27,9 @@ func PolicyServer() string {
 }
 
 // InstallerServer is what the MSI was given.
-func InstallerServer() string { return regString(registry.LOCAL_MACHINE, `Software\foxsync`) }
+func InstallerServer() string {
+	if s := regString(registry.LOCAL_MACHINE, `Software\foxsync`); s != "" {
+		return s
+	}
+	return regString(registry.CURRENT_USER, `Software\foxsync`) // the MSI for one person
+}

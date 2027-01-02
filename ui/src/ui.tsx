@@ -1,8 +1,9 @@
 import type { ComponentChildren } from "preact";
+import { openReport } from "./reportOpen";
 import { useEffect, useRef, useState, useLayoutEffect } from "preact/hooks";
 import { clockSec, exactTime, familyName, localDate, localTime, relTime } from "./format";
 import type { Health } from "./derive";
-import { dismissToast, useNow, useToasts } from "./store";
+import { dismissToast, useNow, useToasts, isLocal } from "./store";
 
 // ---- icons (inline, 24px grid, currentColor; the stylesheet may size them, without it they are 16px and never the page's width) ----
 const P = (d: string) => (props: { class?: string }) => (
@@ -44,6 +45,17 @@ export const Loading = ({ what = "Loading…" }: { what?: string }) => (
   </div>
 );
 
+/** "Report a problem" beside an error, with what it said; only in the program's own window (design section 122). */
+export function ReportThis({ text, code }: { text: string; code?: string }) {
+  const [at] = useState(() => new Date().toLocaleString());
+  if (!isLocal()) return null;
+  return (
+    <button type="button" class="btn sm" data-testid="report-this" onClick={() => openReport({ text, code, at })}>
+      Report a problem
+    </button>
+  );
+}
+
 export function ErrorBox({ error, retry, what }: { error: Error; retry?: () => void; what?: string }) {
   return (
     <div class="banner bad" role="alert">
@@ -51,13 +63,14 @@ export function ErrorBox({ error, retry, what }: { error: Error; retry?: () => v
       <div>
         <div class="t">{what ?? "Something went wrong"}</div>
         <div class="d">{error.message}</div>
-        {retry && (
-          <p style="margin-top:8px">
+        <div class="btns report-link">
+          {retry && (
             <button class="btn sm" onClick={retry}>
               Try again
             </button>
-          </p>
-        )}
+          )}
+          <ReportThis text={`${what ?? "Something went wrong"}: ${error.message}`} code={(error as { code?: string }).code} />
+        </div>
       </div>
     </div>
   );
@@ -80,6 +93,11 @@ export function Banner({ level, title, children }: { level: "ok" | "warn" | "bad
       <div>
         <div class="t">{title}</div>
         {children && <div class="d">{children}</div>}
+        {level === "bad" && (
+          <div class="report-link">
+            <ReportThis text={typeof children === "string" ? `${title}: ${children}` : title} />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -449,7 +467,9 @@ export function ConfirmDialog(p: ConfirmProps) {
         {err && (
           <div class="banner bad" role="alert">
             <IconAlert />
-            <div class="d">{err}</div>
+            <div class="d">
+              {err} <ReportThis text={err} />
+            </div>
           </div>
         )}
       </div>
@@ -572,6 +592,7 @@ export function Toasts() {
       {ts.map((t) => (
         <div key={t.id} class={"toast" + (t.error ? " error" : "")} role={t.error ? "alert" : "status"}>
           <span class="tx">{t.text}</span>
+          {t.error && <ReportThis text={t.text} />}
           {t.action && (
             <button
               class="btn sm"

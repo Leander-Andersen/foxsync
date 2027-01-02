@@ -7,6 +7,7 @@ import { Accounts } from "./Accounts";
 import { Admins } from "./Admins";
 import { Audit } from "./Audit";
 import { Codes } from "./Codes";
+import { CostDetails, CostsPage } from "./Costs";
 import { Deletions } from "./Deletion";
 import { DeviceDetail } from "./DeviceDetail";
 import { DeviceRefused } from "./DeviceRefused";
@@ -18,6 +19,7 @@ import { Mail } from "./Mail";
 import { BlockSetup } from "./SettingsKey";
 import { Signups } from "./Signups";
 import { PrivacyAdmin, PrivacyTodo } from "../privacy";
+import { ReportPage, Reports, useOpenReports } from "./Reports";
 import { Default } from "./backup/Default";
 import { Groups } from "./backup/Groups";
 import { Profiles } from "./backup/Profiles";
@@ -65,6 +67,8 @@ const MENU: { heading: string; items: Item[] }[] = [
       { page: "mail", label: "Mail" },
       { page: "privacy", label: "Privacy" },
       { page: "audit", label: "Audit log" },
+      { page: "costs", label: "Costs" },
+      { page: "reports", label: "Problem reports" },
       { page: "diagnostics", label: "Diagnostics" },
     ],
   },
@@ -102,7 +106,8 @@ export function Admin({ parts }: { parts: string[] }) {
 function AdminNav({ page }: { page: string }) {
   const current = SHOWN.flatMap((g) => g.items).find((i) => i.page === page);
   const waiting = useWaitingSignups(page);
-  const count = (p: string) => (p === "signups" ? waiting : 0);
+  const reports = useOpenReports(page);
+  const count = (p: string) => (p === "signups" ? waiting : p === "reports" ? reports : 0);
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => setOpen(false), [page]);
@@ -120,6 +125,11 @@ function AdminNav({ page }: { page: string }) {
         {waiting > 0 && (
           <span class="badge" aria-label={`, ${waiting} sign-up requests waiting`}>
             {waiting}
+          </span>
+        )}
+        {reports > 0 && (
+          <span class="badge" aria-label={`, ${reports} problem reports open`}>
+            {reports}
           </span>
         )}
       </button>
@@ -157,6 +167,8 @@ function View({ page, id, sub }: { page: string; id: string | undefined; sub: st
       return id && sub ? <ProfileStoragePage account={id} profile={sub} /> : id ? <AccountDetail id={id} /> : <Accounts />;
     case "diagnostics":
       return <DiagAdmin />;
+    case "reports":
+      return id ? <ReportPage key={id} number={id} /> : <Reports />;
     case "deletions":
       return <Deletions id={id} />;
     case "invites":
@@ -183,6 +195,8 @@ function View({ page, id, sub }: { page: string; id: string | undefined; sub: st
       return <Mail />;
     case "audit":
       return <Audit />;
+    case "costs":
+      return id ? <CostDetails key={id} id={id} /> : <CostsPage />;
     default:
       return (
         <Empty title="Nothing here">

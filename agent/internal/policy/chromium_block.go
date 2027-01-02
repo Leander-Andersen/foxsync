@@ -125,7 +125,7 @@ var (
 // HardExcludedChromiumPref lists settings that must never be synced, by name (DESIGN sections 53.3 and 118).
 func HardExcludedChromiumPref(name string) bool {
 	l := strings.ToLower(name)
-	if strings.HasSuffix(l, "_encrypted_hash") || len(name) > 300 {
+	if strings.HasSuffix(l, "_encrypted_hash") || len(name) > 300 || ChromiumActs(l) {
 		return true
 	}
 	for _, pre := range hardChromiumPrefs {
@@ -144,7 +144,7 @@ func HardExcludedChromiumPref(name string) bool {
 		longHex.MatchString(l) || longDigits.MatchString(l) {
 		return true
 	}
-	if ChromiumFirstList(l) {
+	if ChromiumFirstList(l) || chromiumFreed[name] {
 		return false
 	}
 	for _, w := range nameWords(name) {
@@ -220,18 +220,26 @@ func isTime(s string) bool {
 	return (f > 1.4e9 && f < 2.5e9) || (f > 1.4e12 && f < 2.5e12) || (f > 1.3e16 && f < 1.42e16)
 }
 
+//go:embed chromium_freed.txt
+var chromiumFreedText string
+
+var chromiumFreed = nameSet(chromiumFreedText)
+
 //go:embed chromium_names.txt
 var chromiumNamesText string
 
-var chromiumNames = func() map[string]bool {
+var chromiumNames = nameSet(chromiumNamesText)
+
+// nameSet reads a list of names, one a line; "#" starts a comment line.
+func nameSet(text string) map[string]bool {
 	m := map[string]bool{}
-	for _, n := range strings.Split(chromiumNamesText, "\n") {
+	for _, n := range strings.Split(text, "\n") {
 		if n = strings.TrimSpace(n); n != "" && !strings.HasPrefix(n, "#") {
 			m[n] = true
 		}
 	}
 	return m
-}()
+}
 
 // ChromiumShared says whether a setting means the same in every browser of the family: Chromium's source declares it
 // (or a dictionary it lies in) and it is not a browser's own name.

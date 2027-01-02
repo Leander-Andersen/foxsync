@@ -262,6 +262,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	s.settingsCopyRoutes(mux)
 	s.diagRoutes(mux)
 	s.privacyRoutes(mux)
+	s.reportRoutes(mux)
 	s.get(mux, "/local-api/local-profiles", func(ctx context.Context, e *engine.Engine, r *http.Request) (any, error) {
 		ps, err := e.LocalProfileList()
 		return map[string]any{"profiles": ps}, err
@@ -568,7 +569,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 		}
 		var target []state.Mapping
 		for _, m := range ms {
-			if snap.Layer == "common" || snap.Layer == m.Family {
+			if snap.Layer == "common" || snap.Layer == m.Family || snap.Layer == policy.Mapped {
 				target = append(target, m)
 			}
 		}
@@ -705,7 +706,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	})
 }
 
-func validLayer(l string) bool { return l == policy.Common || validFamily(l) }
+func validLayer(l string) bool { return l == policy.Common || l == policy.Mapped || validFamily(l) }
 func hasHead(heads map[string]*string) bool {
 	for _, h := range heads {
 		if h != nil {
@@ -781,6 +782,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		// while it runs: how long it has been gone
 		"daemon_seen_at":  s.St.LoadSyncSettings().FetchedAt,
 		"service_optout":  service.OptOut(s.St.Env, "service"),
+		"sign_in":         s.signIn(), // null outside Windows
 		"policy":          map[string]any{"version": pol.Version, "excluded": excluded, "retention": pol.Retention},
 		"linked":          len(cfg.Mappings),
 		"linked_profiles": linkedNames(cfg),

@@ -3,6 +3,7 @@ import { pruneAudit, pruneComputers } from "./retire";
 import { foldAndDelete, recountProfiles } from "./fold";
 import { pruneSnapshots } from "./prune";
 import { purgeDue } from "./purge";
+import { pruneReports } from "./reportsPrune";
 import { resumeStartOvers } from "./startover";
 import { STMTS_PER_BATCH } from "./limits";
 import { HttpError, blobKey, step, ulid } from "./util";
@@ -326,6 +327,8 @@ export async function cleanupOwners(env: Env): Promise<void> {
     env.DB.prepare("DELETE FROM backup_group_profiles WHERE profile_id NOT IN (SELECT id FROM profiles)"),
     env.DB.prepare("DELETE FROM backup_changes WHERE until < ?1").bind(Date.now() - 7 * DAY),
     env.DB.prepare("DELETE FROM usage_daily WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM problem_reports WHERE account_id NOT IN (SELECT id FROM accounts)"),
+    env.DB.prepare("DELETE FROM usage_counters WHERE account_id <> '' AND account_id NOT IN (SELECT id FROM accounts)"),
     env.DB.prepare("DELETE FROM removed_profiles WHERE account_id NOT IN (SELECT id FROM accounts)"),
     env.DB.prepare("DELETE FROM key_resets WHERE account_id NOT IN (SELECT id FROM accounts)"),
     env.DB.prepare("DELETE FROM key_reset_blobs WHERE account_id NOT IN (SELECT id FROM accounts)"),
@@ -349,6 +352,7 @@ export async function runCron(env: Env, now = Date.now()): Promise<GcStats> {
   await step("cleanupAuth", () => cleanupAuth(env, now), undefined);
   await step("pruneComputers", () => pruneComputers(env, now), 0);
   await step("pruneAudit", () => pruneAudit(env, now), 0);
+  await step("pruneReports", () => pruneReports(env, now), 0);
   const snapshotsConverted = await step("convertLegacySnapshots", () => convertLegacySnapshots(env), 0);
   // start overs and removals that were interrupted, then the profiles deleted 30 days ago (DESIGN section 93)
   await step("resumeStartOvers", () => resumeStartOvers(env), undefined);

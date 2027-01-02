@@ -367,11 +367,12 @@ import http.server, sys
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.send_header('content-type', 'text/html'); self.end_headers(); self.wfile.write(b'<title>page</title>ok')
-    def log_message(self, *a): pass
+    def log_message(self, *a): print(self.path, flush=True)
 http.server.HTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
 PY
-  python3 -I $SCR/web.py $WEB_PORT & WEB=$!
-  br_start() { HOME=$SCR/chhome XDG_CONFIG_HOME=$SCR/chhome/.config "$BRBIN" --headless=new --no-sandbox --disable-gpu --no-first-run --no-default-browser-check --user-data-dir="$1" "http://127.0.0.1:$WEB_PORT/$2" >$SCR/browser.log 2>&1 & BPID=$!; sleep 10; }
+  python3 -I $SCR/web.py $WEB_PORT > $SCR/web10.log 2>/dev/null & WEB=$!
+  wait_for 60 curl -sf -o /dev/null http://127.0.0.1:$WEB_PORT/up
+  br_start() { HOME=$SCR/chhome XDG_CONFIG_HOME=$SCR/chhome/.config "$BRBIN" --headless=new --no-sandbox --disable-gpu --no-first-run --no-default-browser-check --user-data-dir="$1" "http://127.0.0.1:$WEB_PORT/$2" >$SCR/browser.log 2>&1 & BPID=$!; wait_for 90 grep -qx "/$2" $SCR/web10.log; sleep 10; }
   # the browser locks History for good once it has written to it, some seconds after the start
   hist_locked() { python3 -I -c "
 import sqlite3,sys
@@ -391,7 +392,7 @@ sys.exit(0 if all(any(x.endswith('/'+w) for x in u) for w in sys.argv[2:]) else 
   check "D has a history of its own" hist_has $UD/Default/History from-d
   br_start $UC warm; br_stop
   br_start $UC from-c; CPID=$BPID      # stays open (a profile used before, opened again)
-  wait_for 40 hist_locked $UC/Default/History || echo "History was never locked"
+  wait_for 120 hist_locked $UC/Default/History || echo "History was never locked"
   export FOXSYNC_HOME=$HOMEC
   $FS link $UC/Default --new "Open" > $SCR/linkC.out 2>&1; cat $SCR/linkC.out
   check "linking says what does not travel yet" grep -q 'not synced yet.*passwords' $SCR/linkC.out

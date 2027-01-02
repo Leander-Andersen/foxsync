@@ -54,6 +54,9 @@ func Menu(env paths.Env, exe string, optedOut bool) ([]string, error) {
 		if optedOut && !noted {
 			return nil, nil
 		}
+		if platform.FromMSI(exe) { // the Start menu entry is the MSI's
+			return nil, nil
+		}
 		if err := writeMenuEntry(env, exe); err != nil {
 			return nil, err // the note stays: tried again next time
 		}

@@ -179,6 +179,8 @@ PA=$HOMEA/.mozilla/firefox/abc123.default-release; PB=$HOMEB/.mozilla/firefox/xy
 # ---- real Firefox helpers (scratch profiles only; never ~/.mozilla) ----
 FIREFOX=${FOXSYNC_FIREFOX_BIN:-/usr/bin/firefox}
 FFHOME=$SCR/ffhome   # HOME for every browser launched here
+# the browser has made its bookmarks database (on a busy machine that takes far longer than on an idle one)
+places_made() { python3 -I -c "import sqlite3,sys;sqlite3.connect('file:'+sys.argv[1]+'/places.sqlite?mode=ro&immutable=1',uri=True).execute('select 1 from moz_bookmarks').fetchone()[0]" "$1" 2>/dev/null || [ -s "$1/places.sqlite-wal" ]; }
 ff_pid() { local l; l=$(readlink "$1/lock" 2>/dev/null) && echo "${l##*+}"; }
 # ff_run <profile dir> <seconds> [url] : headless Firefox on a scratch profile, closed gracefully (SIGTERM to the pid in the lock)
 ff_run() {
@@ -187,8 +189,9 @@ ff_run() {
   mkdir -p "$FFHOME"
   ( HOME=$FFHOME MOZ_HEADLESS=1 "$FIREFOX" --headless --no-remote --profile "$prof" "$url" >"$SCR/ff.log" 2>&1 & ) 
   local i pid=""
-  for i in $(seq 1 40); do pid=$(ff_pid "$prof"); [ -n "$pid" ] && break; sleep 0.5; done
+  for i in $(seq 1 180); do pid=$(ff_pid "$prof"); [ -n "$pid" ] && break; sleep 0.5; done
   [ -n "$pid" ] || { echo "firefox did not start"; return 1; }
+  wait_for 90 places_made "$prof" || { echo "firefox made no places.sqlite"; }
   sleep "$secs"
   kill -TERM "$pid" 2>/dev/null
   for i in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.5; done

@@ -180,9 +180,7 @@ func openInBrowser(url string) {
 	if localui.NoBrowser() {
 		return
 	}
-	if c, err := localui.OpenCommand(url); err == nil && c.Start() == nil {
-		go func() { _ = c.Wait() }()
-	}
+	_ = localui.Open(url)
 }
 
 var privacyAdminCommands = []adminCommand{{

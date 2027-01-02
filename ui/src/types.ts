@@ -1,11 +1,12 @@
 /** A browser. The Firefox family is firefox + waterfox, the Chromium family chromium, chrome, brave, vivaldi, edge, opera, operagx (DESIGN section 53). */
 export type Family = "firefox" | "waterfox" | "chromium" | "chrome" | "brave" | "vivaldi" | "edge" | "opera" | "operagx";
-export type Layer = "common" | Family;
+/** "mapped" holds settings some browsers share under a name of their own (DESIGN section 119). */
+export type Layer = "common" | "mapped" | Family;
 export const GECKO_FAMILIES: Family[] = ["firefox", "waterfox"];
 export const CHROMIUM_FAMILIES: Family[] = ["chromium", "chrome", "brave", "vivaldi", "edge", "opera", "operagx"];
 /** Browsers that have one profile: it can be linked, no further one made (discover.SingleProfile). */
 export const SINGLE_PROFILE: Family[] = ["opera", "operagx"];
-export const LAYERS: Layer[] = ["common", ...GECKO_FAMILIES, ...CHROMIUM_FAMILIES];
+export const LAYERS: Layer[] = ["common", ...GECKO_FAMILIES, ...CHROMIUM_FAMILIES, "mapped"];
 export const FAMILIES: Family[] = [...GECKO_FAMILIES, ...CHROMIUM_FAMILIES];
 /** The browsers a synced profile can live in: its own browser family (a profile never links across families). */
 export const familiesOf = (p: { family?: string } | undefined | null): Family[] => (p?.family === "chromium" ? CHROMIUM_FAMILIES : GECKO_FAMILIES);
@@ -236,6 +237,15 @@ export interface UpdateInfo {
   signing_configured?: boolean;
   error?: string;
 }
+export interface SignInState {
+  asked: boolean;
+  on: boolean;
+  present: boolean;
+  off_in_windows: boolean;
+  /** an older install that starts from its scheduled task */
+  task: boolean;
+}
+
 export interface LocalStatus {
   /** the synced profiles this computer has, known without the server */
   linked_profiles?: { name: string; family: Family }[];
@@ -253,6 +263,8 @@ export interface LocalStatus {
   daemon_seen_at?: number;
   /** the owner removed the background service on purpose (foxsync uninstall-service): foxsync does not start it by itself */
   service_optout?: boolean;
+  /** Windows only (null elsewhere): starting foxsync at sign-in, which is the person's answer */
+  sign_in?: SignInState | null;
   /** first-run walkthrough step this device is at ("" = fully set up) */
   stage?: SetupStage;
   paused?: boolean;
@@ -328,6 +340,8 @@ export interface StoreItem {
 }
 export interface StoreStatus {
   auto: boolean;
+  /** this system installs nothing by itself (Windows) */
+  list_only?: boolean;
   note?: string;
   items: StoreItem[];
 }

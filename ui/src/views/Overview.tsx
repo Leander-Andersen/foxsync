@@ -7,6 +7,7 @@ import { quotaBytes } from "../errors";
 import { Banner, Chip, Empty, IconInfo, IconCheck, IconChevron, IconWarn, PageHead, Pill, RefreshBar, Spinner, StatusLine, Time, useAction } from "../ui";
 import { GettingStarted } from "./GettingStarted";
 import { BackgroundBanner, notSyncing, useBackground } from "./Background";
+import { SignInQuestion } from "./SignIn";
 import { DeletedProfiles } from "./DeletedProfiles";
 import { HealthLine, useHealth, ComputerPill } from "./health";
 import { computerState } from "../health";
@@ -101,6 +102,7 @@ export function Overview({ problems: all }: { problems: Problem[] }) {
         </div>
       )}
       {stopped && <BackgroundBanner status={stopped} reload={background.reload} />}
+      <SignInQuestion status={background.data} reload={background.reload} />
       {isLocal() && (
         <HealthLine
           health={health}
@@ -445,7 +447,7 @@ function ProfileCard({ p, rows, states, ov, unlinked, open, toggle }: { p: Profi
   const summary = unlinked ? undefined : health(rows, p).label;
   const fams = new Set<string>();
   rows.forEach((r) => fams.add(r.v.family));
-  LAYERS.forEach((l) => l !== "common" && p.layers[l]?.head && fams.add(l));
+  LAYERS.forEach((l) => l !== "common" && l !== "mapped" && p.layers[l]?.head && fams.add(l));
   const t = lastSync(rows);
   const total = LAYERS.reduce((n, l) => n + (p.layers[l]?.commits ?? 0), 0);
   const last = Math.max(0, ...LAYERS.map((l) => p.layers[l]?.last_commit_at ?? 0));

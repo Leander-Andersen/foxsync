@@ -261,6 +261,15 @@ func (e *Engine) restoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 		return nil, fmt.Errorf("backup failed, nothing was changed but the list of containers: %w", err)
 	}
 	writing := time.Now()
+	if isChromium(m) {
+		bases := map[string]*snapshot.Manifest{}
+		for _, l := range layersOf(m) {
+			if bases[l.Target], err = e.syncedBefore(ctx, m, l.Name); err != nil {
+				return nil, err
+			}
+		}
+		containers.layers = snapshot.ShareIn(m.Family, containers.layers, bases)
+	}
 	res, err := materialise(snapshot.ApplyInput{
 		Same:      alone,
 		Bookmarks: own, BookmarksLate: func() { e.setBookmarksPending(m, true) },
@@ -275,6 +284,9 @@ func (e *Engine) restoreProfile(ctx context.Context, m state.Mapping, o RestoreO
 	})
 	if err != nil {
 		return nil, fmt.Errorf("restore failed part-way (backup: %s): %w", backup, err)
+	}
+	if isChromium(m) {
+		defer e.noteAligned(m)
 	}
 	diagWritten(ctx, start, time.Since(writing), layers, res)
 	if isChromium(m) {

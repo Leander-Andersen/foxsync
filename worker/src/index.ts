@@ -1,5 +1,7 @@
 import policy from "../../policy/default.json";
 import policySig from "../../policy/default.json.sig";
+import { flushUsage, metered, newTally, record, tallyOf } from "./meter";
+import { usageNightly } from "./costs";
 import { verifyAccess } from "./access";
 import { publishedVersion, serveAgent } from "./agent";
 import * as Health from "./health";
@@ -20,12 +22,14 @@ import * as K from "./keys";
 import { register as accountRoutes } from "./routes/accounts";
 import { register as auditRoutes } from "./routes/audit";
 import { register as backupRoutes } from "./routes/backup";
+import { register as costRoutes } from "./routes/costs";
 import { register as deletionRoutes } from "./routes/deletion";
 import { register as deviceRoutes } from "./routes/devices";
 import { register as diagRoutes } from "./routes/diag";
 import { register as inviteRoutes } from "./routes/invites";
 import { register as mailRoutes } from "./routes/mail";
 import { register as privacyRoutes } from "./routes/privacy";
+import { register as reportRoutes } from "./routes/reports";
 import { PAGE_CSP, page as privacyPage } from "./privacy";
 import type { Add, Params, Route } from "./routes/types";
 import * as T from "./target";
@@ -46,7 +50,7 @@ const add: Add = (method, pattern, scope, handler) => {
 
 // ---- public ----
 add("GET", "/install.sh", "public", async (c) => installScript(c.req.url, releasePubkeyFor(c.env)));
-add("GET", "/install.ps1", "public", async (c) => installPowerShell(c.req.url, releasePubkeyFor(c.env)));
+add("GET", "/install.ps1", "public", async (c) => installPowerShell(c.req.url));
 add("GET", "/doctor.sh", "public", async () => doctorShell());
 add("GET", "/doctor.ps1", "public", async () => doctorPowerShell());
 // The policy is signed with the release key: the body is exactly JSON.stringify(policy/default.json) and the detached
@@ -148,6 +152,8 @@ auditRoutes(add);
 mailRoutes(add);
 inviteRoutes(add);
 privacyRoutes(add);
+reportRoutes(add);
+costRoutes(add);
 diagRoutes(add);
 
 function userCode(body: Record<string, unknown>): string {
@@ -283,12 +289,17 @@ async function route(req: Request, env: Env, ctx?: ExecutionContext): Promise<Re
     let acc = null as unknown as AccountInfo;
     if (r.scope === "user") acc = requireAccount(user);
     else if (r.scope === "admin") requireAdminUser(user);
+    const t = tallyOf(env);
+    if (t && r.scope !== "admin") t.account = user.account?.id ?? "";
     return r.handler({ req, env, url, p, dev: null as unknown as DeviceCtx, user, acc });
   }
   if (!r) throw new HttpError(pathExists ? 405 : 404, pathExists ? "method_not_allowed" : "not_found");
   if (r.scope !== "public" && r.scope !== "device") throw new HttpError(404, "not_found");
   let dev = null as unknown as DeviceCtx;
   if (r.scope === "device") dev = await authDevice(req, env, ctx);
+  // whose usage this is (meter.ts): the computer's account; administration and everything without one is shared
+  const t = tallyOf(env);
+  if (t && r.scope === "device" && !path.startsWith("/api/admin/")) t.account = dev.accountId;
   const res = await r.handler({ req, env, url, p, dev, ctx, user: null as unknown as UserCtx, acc: null as unknown as AccountInfo });
   // every device response says which version the administrator wants this computer to run (DESIGN section 49)
   return r.scope === "device" ? T.withTargetHeaders(env, res, undefined, T.deviceChannel(dev.updateChannel, req.headers.get("user-agent")), true, T.systemOf(req.headers.get("user-agent"))) : res;
@@ -310,10 +321,13 @@ function finish(res: Response, isApi: boolean, pathname = ""): Response {
 
 export default {
   async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+    const t = newTally();
+    t.requests = 1;
+    const counted = metered(env, t);
     const pn = new URL(req.url).pathname;
     const isApi = pn.startsWith("/api/") || pn.startsWith("/app/api/");
     try {
-      return finish(await route(req, env, ctx), isApi, pn);
+      return finish(await route(req, counted, ctx), isApi, pn);
     } catch (e) {
       if (e instanceof HttpError) {
         const headers: Record<string, string> = {};
@@ -323,12 +337,21 @@ export default {
       // never log request content or tokens, only the error class
       console.error("unhandled", e instanceof Error ? e.name + ": " + e.message.slice(0, 200) : typeof e);
       return finish(json({ error: "internal" }, 500), true, pn);
+    } finally {
+      record(env, t, ctx);
     }
   },
 
   // Two crons (wrangler.toml): the ten-minute one runs the jobs only. Everything else, the daily cron and a run without a
   // cron text (started by hand, or a test), does the nightly work.
-  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(controller: ScheduledController, base: Env, ctx: ExecutionContext): Promise<void> {
+    const t = newTally();
+    t.requests = 1;
+    const env = metered(base, t);
+    const done = async () => {
+      record(base, t);
+      await flushUsage(base);
+    };
     ctx.waitUntil(ensureSchema(env).then(async () => {
       if (controller.cron === JOBS_CRON) return runJobs(env);
       await step("reconcileQuotas", () => reconcileQuotas(env), undefined); // before pruning: the admin numbers start from the true counts
@@ -337,6 +360,7 @@ export default {
       await step("reconcileQuotas", () => reconcileQuotas(env), undefined); // after the GC pass: corrects accounts.used_bytes (0.8.0 storage quota)
       await step("backfillUsageDaily", () => backfillUsageDaily(env, Date.now()), 0); // once
       await step("recordUsageDaily", () => recordUsageDaily(env, Date.now()), undefined); // today's point of the usage graph (0.9.0)
-    }));
+      await step("usageNightly", () => usageNightly(env, Date.now()), undefined); // release files' size, old counts go
+    }).finally(done));
   },
 } satisfies ExportedHandler<Env>;

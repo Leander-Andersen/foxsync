@@ -205,6 +205,8 @@ usage: foxsync <command> [flags]
   export [--out <file>]               save everything the server holds about your account
   account delete                      delete your account: opens the website, where you sign in (if the server
                                       allows it; nothing is deleted from here)
+  report ["what went wrong"] [--when 14:30] [--about NAME] [--no-names] [--show] [--save FILE] [--send-saved]
+                                      send a problem report to the server's administrator
   diagnostics [off|errors|detailed|show]
                                       whether your account sends diagnostics (which step failed, how often; never
                                       names, paths or messages); show: the last events exactly as they were sent
@@ -330,6 +332,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdAccount(ctx, st, rest, out)
 	case "export":
 		return cmdExport(ctx, st, rest, out)
+	case "report":
+		return cmdReport(ctx, st, rest, out)
 	case "diagnostics":
 		return cmdDiagnostics(ctx, st, rest, out)
 	case "repair":
@@ -394,6 +398,9 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 				fmt.Fprintln(out, "nothing to remove")
 			}
 			return err
+		}
+		if runtime.GOOS == "windows" && *method == service.Task {
+			return usageErr("foxsync no longer makes scheduled tasks; the method is " + service.Startup)
 		}
 		exe, err := os.Executable()
 		if err != nil {
@@ -461,6 +468,14 @@ func run(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) 
 		return cmdGUI(ctx, st, rest, out, errw)
 	case "tray":
 		return cmdTray(ctx, st, rest, errw)
+	case "quit":
+		return cmdQuit(st, rest...)
+	case "msi-resume":
+		return cmdMSIResume(st, errw)
+	case "msi-remove":
+		return cmdMSIRemove(st, out)
+	case "welcome":
+		return cmdWelcome(ctx, st, rest, out, errw)
 	case "profiles":
 		return cmdProfiles(st, rest, out)
 	case "notices":
@@ -1527,6 +1542,7 @@ func cmdDaemon(ctx context.Context, st *state.State, interval, poll int, tick, p
 	}
 	defer diag.For(st).Started()()
 	ensureMenu(st, errw)
+	showTray(st, errw)
 	return daemon.New(st, o).Run(ctx)
 }
 
@@ -1555,6 +1571,10 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	opts.EnsureDaemon = func() { ensureDaemon(st, errw) }
 	opts.EnsureDesktop = func() { ensureDesktop(st, errw) }
 	opts.EnableService = func() error { return enableService(st) }
+	if runtime.GOOS == "windows" {
+		opts.SignIn = func() service.SignIn { return service.SignInState(st.Env) }
+		opts.SetSignIn = func(on bool) error { return service.SetSignIn(st.Env, exePath, on) }
+	}
 	opts.Uninstall = func(ctx context.Context, forget bool, log func(string)) (any, error) {
 		return uninstall.Run(ctx, st, uninstall.Options{Exe: exePath, Forget: forget, OwnLog: "ui.log", Log: log})
 	}
@@ -1603,15 +1623,8 @@ func cmdUI(ctx context.Context, st *state.State, args []string, out, errw io.Wri
 	if !*noOpen && localui.NoBrowser() {
 		fmt.Fprintln(errw, "FOXSYNC_NO_BROWSER is set; open the address above in your browser")
 	} else if !*noOpen && !*resume {
-		if c, err := localui.OpenCommand(launch); err == nil {
-			c.Stdin, c.Stdout, c.Stderr = nil, nil, nil
-			if c.Start() == nil {
-				go func() { _ = c.Wait() }()
-			} else {
-				fmt.Fprintln(errw, "could not open a browser; open the address above in your browser")
-			}
-		} else {
-			fmt.Fprintln(errw, "no way to open a browser here; open the address above in your browser")
+		if err := localui.Open(launch); err != nil {
+			fmt.Fprintln(errw, "could not open a browser; open the address above in your browser")
 		}
 	}
 	err = srv.Run(ctx)
@@ -1678,8 +1691,11 @@ func enableService(st *state.State) error {
 	if exePath == "" {
 		return errors.New("unknown program path")
 	}
-	if _, err := service.Install(st.Env, exePath, service.Options{}); err != nil {
-		return err
+	// Windows: turning the sync on starts it; starting at sign-in is asked for on its own (service.SetSignIn)
+	if runtime.GOOS != "windows" {
+		if _, err := service.Install(st.Env, exePath, service.Options{}); err != nil {
+			return err
+		}
 	}
 	_ = service.SetOptOut(st.Env, "service", false)
 	if autoRepairOff() {
@@ -1859,6 +1875,7 @@ func cmdGUI(ctx context.Context, st *state.State, args []string, out, errw io.Wr
 	if err != nil {
 		return err
 	}
+	wake(st, errw)
 	if _, err := localui.EnsureServer(ctx, st, exe); err != nil {
 		return err
 	}
@@ -1901,7 +1918,9 @@ func cmdTray(ctx context.Context, st *state.State, args []string, errw io.Writer
 	if err != nil {
 		return err
 	}
-	err = tray.Run(ctx, tray.Options{St: st, Exe: exe, Version: version, WatcherWait: *wait, Log: errw, EnsureDaemon: func() { ensureDaemon(st, errw) }, EnsureDesktop: func() { ensureDesktop(st, errw) }})
+	o := tray.Options{St: st, Exe: exe, Version: version, WatcherWait: *wait, Log: errw, EnsureDaemon: func() { ensureDaemon(st, errw) }, EnsureDesktop: func() { ensureDesktop(st, errw) }}
+	trayIsTheProgram(&o, st, errw)
+	err = tray.Run(ctx, o)
 	if errors.Is(err, tray.ErrNoTray) {
 		// no tray (e.g. GNOME without the AppIndicator extension, or no desktop at all): not an error, the
 		// application-menu entry still opens the GUI
@@ -2038,6 +2057,18 @@ func itemKind(kind string) string {
 	return "extension"
 }
 
+// extensionsHead is the first line of a profile's list. Where foxsync installs nothing there is no switch to report.
+func extensionsHead(m state.Mapping, st *engine.StoreStatus) string {
+	how := "installing by itself: off"
+	switch {
+	case st.ListOnly:
+		how = "listed only: foxsync installs none on this system"
+	case st.Auto:
+		how = "installing by itself: on"
+	}
+	return fmt.Sprintf("%s (%s), %s", m.LogicalName, m.Path, how)
+}
+
 func cmdExtensions(e *engine.Engine, args []string, out io.Writer) error {
 	const usage = "usage: foxsync extensions [<local-profile>] [--auto on|off]"
 	fs := flag.NewFlagSet("extensions", flag.ContinueOnError)
@@ -2065,11 +2096,7 @@ func cmdExtensions(e *engine.Engine, args []string, out io.Writer) error {
 		if st == nil {
 			continue
 		}
-		sw := "on"
-		if !st.Auto {
-			sw = "off"
-		}
-		fmt.Fprintf(out, "%s (%s), installing by itself: %s\n", m.LogicalName, m.Path, sw)
+		fmt.Fprintln(out, extensionsHead(m, st))
 		if st.Note != "" {
 			fmt.Fprintln(out, " ", st.Note)
 		}

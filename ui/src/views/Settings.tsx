@@ -1,4 +1,5 @@
 import { exactTime } from "../time";
+import { openReport } from "../reportOpen";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { quotaBytes } from "../errors";
@@ -12,6 +13,7 @@ import { PrivacyCard } from "./privacy";
 import { safeApproveUrl } from "./Setup";
 import { Uninstall } from "./Uninstall";
 import { HealthSettings } from "./health";
+import { SignInSetting } from "./SignIn";
 import { DiagSetting } from "./Diagnostics";
 
 const NEVER = [
@@ -259,6 +261,7 @@ export function Settings({ status }: { status: LocalStatus | null }) {
             </header>
             <div class="card pad">
               <BackgroundSync status={status} />
+              <SignInSetting status={status} />
             </div>
           </section>
           <HealthSettings />
@@ -273,6 +276,17 @@ export function Settings({ status }: { status: LocalStatus | null }) {
           </section>
           <DeviceUpdates info={upd.data} />
           <TrashRetention />
+          <section class="block" aria-label="Report a problem">
+            <header>
+              <h3>Report a problem</h3>
+            </header>
+            <div class="card pad">
+              <p class="muted">Something went wrong? Tell the server's administrator, with what foxsync knows about that time. You see it all before it goes.</p>
+              <button type="button" class="btn" data-testid="report-settings" onClick={() => openReport()}>
+                Report a problem
+              </button>
+            </div>
+          </section>
           <section class="block" aria-label="Uninstall foxsync">
             <header>
               <h3>Uninstall foxsync</h3>

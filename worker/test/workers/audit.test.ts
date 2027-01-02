@@ -61,7 +61,7 @@ describe("actions", () => {
   it("lists every action written anywhere in the Worker", () => {
     // lines written with their own SQL are not checked by the compiler
     const areas = new Set(Object.keys(ACTIONS).map((a) => a.split(".")[0]));
-    const literal = /["']((?:access_list|account|admin|device|diag|enrollment|identity|key|min_main_version|profile|privacy|retention|signup|update_channel|update_target|invite|mail|group|hardware)\.[a-z_]+|backup\.(?:group\.)?[a-z_]+)["']/g;
+    const literal = /["']((?:access_list|account|admin|device|costs|diag|enrollment|identity|key|min_main_version|profile|privacy|report|retention|signup|update_channel|update_target|invite|mail|group|hardware)\.[a-z_]+|backup\.(?:group\.)?[a-z_]+)["']/g;
     const written = new Set<string>();
     for (const [file, text] of Object.entries(sources)) {
       if (!file.endsWith("/auditActions.ts")) for (const m of text.matchAll(literal)) written.add(m[1]!);

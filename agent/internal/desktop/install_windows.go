@@ -34,6 +34,17 @@ func appsValues(exe string) map[string]string {
 	}
 }
 
+// dropApps takes our own entry away.
+func dropApps() error {
+	if !runKeyAllowed() {
+		return nil
+	}
+	if err := registry.DeleteKey(registry.CURRENT_USER, appsKeyPath); err != nil && !errors.Is(err, registry.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // ensureApps writes the entry when it is missing or names another version or folder.
 func ensureApps(exe string) error {
 	if !runKeyAllowed() {

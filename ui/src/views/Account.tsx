@@ -5,6 +5,7 @@ import { bytes, plural, shortId } from "../format";
 import { isLocal, local, refresh, remote, session, setSession, toast, useAsync, useOverview } from "../store";
 import type { DeviceInfo, Overview, PendingVerifier, Usage } from "../types";
 import { NewKey } from "./NewKey";
+import { MyReports } from "./MyReports";
 import { EnterKeyHint, EnterRecoveryKey, ShowRecoveryKey } from "./RecoveryKey";
 import { Banner, ConfirmDialog, Dialog, ErrorBox, HoldButton, Loading, PageHead, Pill, PrivacyLine, Spinner, useAction } from "../ui";
 
@@ -180,6 +181,7 @@ export function Account() {
         </dl>
       </div>
 
+      <MyReports />
       {!isLocal() && <PendingVerifiers />}
       <section class="block" aria-label="Encryption keys">
         <details class="technical" data-testid="key-details" open={!ov.account?.key_ids?.length || live.some((d) => missingKeys(ov, d).length > 0)}>
