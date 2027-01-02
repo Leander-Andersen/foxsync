@@ -1,7 +1,8 @@
 # foxsync
 
-Self-hosted, end-to-end encrypted sync of full Firefox and Waterfox profiles to your own
-Cloudflare Worker, with a profile manager. Linux-first.
+Self-hosted, end-to-end encrypted sync of browser profiles to your own Cloudflare Worker, with a profile manager.
+Linux-first; Firefox, Waterfox and the Chrome family (Chromium, Chrome, Edge, Brave, Vivaldi, Opera, Opera GX), on Linux
+and Windows. On Windows the extensions of the Chrome family are listed only: you install them yourself.
 
 - `worker/`: Cloudflare Worker (API, installer, agent hosting, GUI)
 - `agent/`: Go agent (static binary for linux amd64/arm64/armv7)

@@ -1,7 +1,7 @@
 """Real use of the Windows program, before a release: the MSI on the test computer, real Firefox and Waterfox with made-up
 profiles, a second (Linux) computer here, a local server reached through the tunnel. Never production.
 
-  python3 -I agent/scripts/windows/realuse.py --ssh <ssh config> --addon <some add-on .xpi> [--parts main,update] [--port 36500]
+  python3 -I agent/scripts/windows/realuse.py --ssh <ssh config> --host <alias> --addon <some add-on .xpi> [--parts main,update] [--port 36500]
 
 Needs here: go, wixl/msitools, openssl, Firefox, Waterfox (its program, not the sandbox), Playwright in ui/.
 The programs are built from this tree with a key made for the run. Ends with a table: works / does not / not tried.
@@ -17,7 +17,7 @@ import realbox
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--ssh", required=True)
-ap.add_argument("--host", default="devbox")
+ap.add_argument("--host", required=True, help="the ssh alias of the test computer; its user in the ssh config is the test account")
 ap.add_argument("--addon", required=True)
 ap.add_argument("--parts", default="main,update,chromium")
 ap.add_argument("--browsers", default="chrome,edge,brave")
@@ -136,12 +136,14 @@ SSH = ["-F", A.ssh, "-o", "ControlMaster=no", "-o", "ControlPath=none"]
 class Box:
     def __init__(self):
         self.dir = "fxreal/" + os.path.basename(W)
-        self.win = "C:\\Users\\devbox\\" + self.dir.replace("/", "\\")
         sh(["ssh", *SSH, A.host, "cmd /c mkdir %s" % self.dir.replace("/", "\\")])
+        self.home_dir = sh(["ssh", *SSH, A.host, "cmd /c echo %USERPROFILE%"]).strip()
+        user = next(l.split(None, 1)[1] for l in sh(["ssh", "-G", "-F", A.ssh, A.host]).split("\n") if l.startswith("user "))
+        self.win = self.home_dir + "\\" + self.dir.replace("/", "\\")
         self.send(HERE + "/realbox.py", "realbox.py")
         self.p = subprocess.Popen(["ssh", *SSH, A.host, "python -I -u %s\\realbox.py" % self.dir.replace("/", "\\")],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, errors="replace")
-        self.call("init", {})
+        self.call("init", {}, user)
 
     def send(self, local, name):
         sh(["scp", "-q", *SSH, local, "%s:%s/%s" % (A.host, self.dir, name)])
@@ -555,6 +557,6 @@ def main():
 
 if __name__ == "__main__":
     sys.modules["realuse"] = sys.modules[__name__]
-    with open("/tmp/foxsync-devbox.lock", "a") as lock:
+    with open("/tmp/foxsync-%s.lock" % A.host, "a") as lock:   # one run at a time on a test computer
         fcntl.flock(lock, fcntl.LOCK_EX)
         main()

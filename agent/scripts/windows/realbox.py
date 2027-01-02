@@ -8,7 +8,6 @@ and refuses to start when that account already has profiles or a foxsync of its 
 import base64, hashlib, json, os, re, shutil, socket, subprocess, sys, time, urllib.request
 
 WINDOWS = os.name == "nt"
-TEST_ACCOUNT = "devbox"
 
 
 class Browser:
@@ -93,9 +92,22 @@ OPS = {
 }
 
 
+def move(a, b):
+    """A folder to another place; a browser that just closed may hold it for a moment."""
+    for left in range(10, -1, -1):
+        try:
+            return os.replace(a, b)
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(3)
+
+
 class Computer:
-    def __init__(self, home=None, fs=None, browsers=None, extra=None):
-        """home: FOXSYNC_HOME (Linux side). Without it, this account's own folders and the installed program."""
+    def __init__(self, home=None, fs=None, browsers=None, extra=None, account=""):
+        """home: FOXSYNC_HOME (Linux side). Without it, this account's own folders and the installed program; account:
+        the test account the run was told to use."""
+        self.account = account
         self.home, self.extra = home, extra or {}
         if home:
             self.fs, self.browsers = fs, browsers
@@ -125,10 +137,12 @@ class Computer:
 
     def prepare(self):
         if not self.home:
-            if os.environ["USERNAME"].lower() != TEST_ACCOUNT:
+            user = os.environ["USERNAME"].lower()
+            if user == "administrator" or (self.account and user != self.account.lower()):
                 raise RuntimeError("only on the test account")
             have = [r for r in self.roots.values() if os.path.exists(os.path.join(r, "profiles.ini"))]
             settings = os.path.join(os.environ["APPDATA"], "foxsync")
+            have += [u for _, u in self.chromium_dirs().values() if os.path.exists(u)]
             if have or os.path.exists(self.fs) or os.path.exists(os.path.join(settings, "config.json")):
                 raise RuntimeError("the account is not clean: %s" % (have or [self.fs, settings]))
         for kind, root in self.roots.items():
@@ -211,7 +225,7 @@ class Computer:
 
     def procs(self):
         """[[image, pid]] of foxsync's processes of this account (Windows)."""
-        r = subprocess.run(["tasklist", "/V", "/FO", "CSV", "/NH", "/FI", "USERNAME eq %s\\%s" % (os.environ["COMPUTERNAME"], TEST_ACCOUNT)],
+        r = subprocess.run(["tasklist", "/V", "/FO", "CSV", "/NH", "/FI", "USERNAME eq %s\\%s" % (os.environ["COMPUTERNAME"], os.environ["USERNAME"])],
                            capture_output=True, text=True, errors="replace")
         return [[l.split('","')[0].strip('"'), int(l.split('","')[1])] for l in r.stdout.splitlines() if l.lower().startswith('"foxsync')]
 
@@ -357,6 +371,38 @@ class Computer:
     def exists(self, path):
         return os.path.exists(path)
 
+    # --- Chrome and Edge of the test account itself, for the careful run ---
+
+    def chromium_dirs(self):
+        """{name: [program, user-data folder of this account]}"""
+        local = os.environ["LOCALAPPDATA"]
+        return {"chrome": [r"C:\Program Files\Google\Chrome\Application\chrome.exe", os.path.join(local, "Google", "Chrome", "User Data")],
+                "edge": [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", os.path.join(local, "Microsoft", "Edge", "User Data")]}
+
+    def close_browser(self, name):
+        """Ends this account's Chrome or Edge: asked first, then ended."""
+        image = os.path.basename(self.chromium_dirs()[name][0])
+        mine = "USERNAME eq %s\\%s" % (os.environ["COMPUTERNAME"], os.environ["USERNAME"])
+        for force in ([], ["/F"]):
+            subprocess.run(["taskkill", "/T", "/IM", image, "/FI", mine, *force], capture_output=True)
+            time.sleep(5)
+        return True
+
+    def in_chromium(self, name, steps):
+        """Steps in this account's Chrome or Edge profile. The browser lets no program drive it in its own place, so the
+        made-up profile is filled elsewhere and put where the browser keeps it; the first call makes it."""
+        exe, udd = self.chromium_dirs()[name]
+        away = os.path.join(os.environ["TEMP"], "foxsync-made-up-" + name)
+        # the browser may be open: foxsync's own page opens in the computer's default browser
+        self.close_browser(name)
+        if os.path.exists(udd):
+            move(udd, away)
+        try:
+            return self.chrome(exe, away, steps)
+        finally:
+            os.makedirs(os.path.dirname(udd), exist_ok=True)
+            move(away, udd)
+
     # --- Windows only ---
 
     def startup(self):
@@ -439,8 +485,11 @@ class Computer:
     def clear(self):
         """Puts aside (never deletes) what this run made: profiles, settings and state of foxsync."""
         os.makedirs(self.aside, exist_ok=True)
+        for n, (_, u) in self.chromium_dirs().items():
+            if os.path.exists(u):
+                self.close_browser(n)
         for n, p in [("firefox", self.roots["firefox"]), ("waterfox", self.roots["waterfox"]),
-                     ("settings", os.path.join(os.environ["APPDATA"], "foxsync")), ("state", self.dir)]:
+                     ("settings", os.path.join(os.environ["APPDATA"], "foxsync")), ("state", self.dir)] + [(n, u) for n, (_, u) in self.chromium_dirs().items()]:
             if os.path.exists(p):
                 try:
                     os.replace(p, os.path.join(self.aside, n))
@@ -461,7 +510,7 @@ def serve():
         req = json.loads(line)
         try:
             if req["m"] == "init":
-                c = Computer(extra=req["a"][0])
+                c = Computer(extra=req["a"][0], account=req["a"][1])
                 out = True
             else:
                 out = getattr(c, req["m"])(*req["a"], **req.get("k", {}))

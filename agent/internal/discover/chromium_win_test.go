@@ -7,15 +7,19 @@ import (
 	"testing"
 )
 
-func TestChromiumOnWindowsIsOffAndListsItsFolders(t *testing.T) {
+func TestChromiumOnWindowsListsItsFoldersAndCanBeSwitchedOff(t *testing.T) {
 	t.Setenv("FOXSYNC_HOME", t.TempDir())
 	home := t.TempDir()
 	extra := []Root{{filepath.Join(home, "extra"), Brave}}
-	if ChromiumOnWindows || chromiumRootsFor("windows", home, extra) != nil {
-		t.Fatal("Chromium on Windows must be off")
+	if !ChromiumOnWindows {
+		t.Fatal("Chromium on Windows must be on")
+	}
+	ChromiumOnWindows = false
+	t.Cleanup(func() { ChromiumOnWindows = true })
+	if chromiumRootsFor("windows", home, extra) != nil {
+		t.Fatal("switched off, nothing of the family may be looked for")
 	}
 	ChromiumOnWindows = true
-	t.Cleanup(func() { ChromiumOnWindows = false })
 	got := map[string]string{}
 	for _, r := range chromiumRootsFor("windows", home, nil) {
 		got[r.Family] = r.Path

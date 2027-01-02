@@ -84,10 +84,10 @@ func BrowserTitle(browser string) string {
 	return browser
 }
 
-// ChromiumOnWindows is the one switch of the Chromium family on Windows. It stays off until the real files have passed
-// Microsoft Defender: a program that is not signed and opens Chrome's folders looks like a password stealer. Off, foxsync
-// on Windows lists, watches and opens no Chromium-family profile. Only tests set it.
-var ChromiumOnWindows = false
+// ChromiumOnWindows is the one switch of the Chromium family on Windows, for all of its browsers. Off, foxsync on Windows
+// lists, watches and opens no Chromium-family profile and says so: that is the way back should Microsoft Defender take a
+// program that opens those folders for a password stealer. Tried on real Windows with scripts/windows/realuse.py.
+var ChromiumOnWindows = true
 
 // localDataDir is %LOCALAPPDATA%; inside FOXSYNC_HOME like appDataDir.
 func localDataDir(home string) string {
