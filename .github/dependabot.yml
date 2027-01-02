@@ -9,5 +9,5 @@ updates:
     directory: "/"
     schedule:
       interval: "cron"
-      cronjob: "0 */6 * * *"
+      cronjob: "0 6 * * *"
       timezone: "Europe/Oslo"
